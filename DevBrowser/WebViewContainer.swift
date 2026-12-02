@@ -93,6 +93,7 @@ struct WebViewContainer: UIViewRepresentable {
             Task { @MainActor in
                 model.syncFromWebView()
                 model.fetchCookies()
+                model.checkInjection()
             }
         }
 

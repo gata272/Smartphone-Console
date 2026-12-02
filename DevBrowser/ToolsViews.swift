@@ -86,6 +86,32 @@ struct ElementsToolView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(model.injectionEnabled ? (model.injectAlive == true ? Color.green : Color.orange) : Color.gray)
+                    .frame(width: 8, height: 8)
+                Text(model.injectionEnabled
+                     ? (model.injectAlive == true ? "注入：動作中" : "注入：未確認（読み込み直後や切替直後は押してください）")
+                     : "注入：OFF（この機能には注入ONが必要です）")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("状態を確認") {
+                    model.checkInjection()
+                }
+                .font(.caption2)
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
+            if let message = model.elementsMessage {
+                Text(message)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 4)
+            }
+
             HStack(spacing: 8) {
                 Button {
                     model.setPicker(!model.pickerOn)

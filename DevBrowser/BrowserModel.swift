@@ -17,6 +17,8 @@ final class BrowserModel: ObservableObject {
     @Published var pageSource: String?
     @Published var cookies: [HTTPCookie] = []
     @Published var dataMessage: String?
+    @Published var injectAlive: Bool?
+    @Published var elementsMessage: String?
     @Published var userAgentKind = "iphone"
     @Published var injectionEnabled: Bool = UserDefaults.standard.object(forKey: "devbrowser_injection") as? Bool ?? true {
         didSet { UserDefaults.standard.set(injectionEnabled, forKey: "devbrowser_injection") }
@@ -189,11 +191,65 @@ final class BrowserModel: ObservableObject {
         }
     }
 
+    /// 注入スクリプトが現在のページで生きているか確認する
+    func checkInjection() {
+        guard let webView else { return }
+        webView.evaluateJavaScript("window.__devbrowserInstalled === true") { [weak self] result, _ in
+            Task { @MainActor in
+                self?.injectAlive = result as? Bool
+            }
+        }
+    }
+
+    /// 要素・DOM機能の前提として、注入スクリプトをその場で有効化する
+    func ensureTools(completion: @escaping () -> Void) {
+        guard let webView else {
+            completion()
+            return
+        }
+        if !injectionEnabled {
+            elementsMessage = "この機能には「注入」ONが必要です。下部バーの「注入」をONにしてから、もう一度押してください。"
+            completion()
+            return
+        }
+        webView.evaluateJavaScript(InjectionJS.source) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self else {
+                    completion()
+                    return
+                }
+                webView.evaluateJavaScript("window.__devbrowserInstalled === true") { [weak self] result, _ in
+                    Task { @MainActor in
+                        guard let self else {
+                            completion()
+                            return
+                        }
+                        self.injectAlive = result as? Bool
+                        if self.injectAlive == true {
+                            self.elementsMessage = nil
+                        } else {
+                            self.elementsMessage = "ツール用スクリプトを有効化できませんでした。ページを再読み込みしてから試してください。"
+                        }
+                        completion()
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Elements
 
     func setPicker(_ on: Bool) {
-        pickerOn = on
-        webView?.evaluateJavaScript("window.__dbSetPicker && window.__dbSetPicker(\(on ? "true" : "false"))")
+        if on {
+            ensureTools { [weak self] in
+                guard let self, self.injectAlive == true else { return }
+                self.pickerOn = true
+                self.webView?.evaluateJavaScript("window.__dbSetPicker && window.__dbSetPicker(true)")
+            }
+        } else {
+            pickerOn = false
+            webView?.evaluateJavaScript("window.__dbSetPicker && window.__dbSetPicker(false)")
+        }
     }
 
     func handlePicked(_ body: [String: Any]) {
@@ -208,14 +264,19 @@ final class BrowserModel: ObservableObject {
     }
 
     func fetchDomTree() {
-        guard let webView else { return }
-        webView.evaluateJavaScript("window.__dbDomTree ? window.__dbDomTree() : null") { [weak self] result, _ in
-            Task { @MainActor in
-                guard let self,
-                      let jsonString = result as? String,
-                      let data = jsonString.data(using: .utf8),
-                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-                self.domRoot = DOMNode.build(dict, path: "0")
+        ensureTools { [weak self] in
+            guard let self, self.injectAlive == true, let webView = self.webView else { return }
+            webView.evaluateJavaScript("window.__dbDomTree ? window.__dbDomTree() : null") { [weak self] result, _ in
+                Task { @MainActor in
+                    guard let self,
+                          let jsonString = result as? String,
+                          let data = jsonString.data(using: .utf8),
+                          let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                        self?.elementsMessage = "DOMツリーを取得できませんでした。ページを再読み込みしてから試してください。"
+                        return
+                    }
+                    self.domRoot = DOMNode.build(dict, path: "0")
+                }
             }
         }
     }
