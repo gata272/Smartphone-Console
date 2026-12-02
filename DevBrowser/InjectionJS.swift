@@ -3,7 +3,7 @@ import Foundation
 /// ページ読み込み時に注入する開発者ツール用スクリプト
 /// （コンソール捕捉・fetch/XHR捕捉・要素ピッカー・DOMツリー・リソース一覧）
 enum InjectionJS {
-    static let source = ##"
+    static let source = ##"""
 (function(){
   if (window.__devbrowserInstalled) return;
   window.__devbrowserInstalled = true;
@@ -138,5 +138,5 @@ enum InjectionJS {
     return JSON.stringify(out);
   };
 })();
-"##
+"""##
 }
