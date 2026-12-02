@@ -290,15 +290,22 @@ final class BrowserModel: ObservableObject {
 
     // MARK: - ユーザーエージェント
 
-    func applyUserAgent() {
+    /// 種別ごとのUA文字列。
+    /// 標準（customUserAgent = nil）のWebView UAは "Version/… Safari/…" を含まず、
+    /// x.com がサーバー側で x-safari- 引き継ぎURLへ飛ばしてループするため、必ずフルSafari UAを使う
+    var userAgentString: String? {
         switch userAgentKind {
         case "mac":
-            webView?.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
         case "ipad":
-            webView?.customUserAgent = "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
+            return "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
         default:
-            webView?.customUserAgent = nil
+            return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
         }
+    }
+
+    func applyUserAgent() {
+        webView?.customUserAgent = userAgentString
         webView?.reload()
     }
 }

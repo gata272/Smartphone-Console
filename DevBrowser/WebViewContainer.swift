@@ -24,6 +24,7 @@ struct WebViewContainer: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
+        webView.customUserAgent = model.userAgentString
         context.coordinator.startObserving(webView)
         MainActor.assumeIsolated {
             model.attach(webView)
