@@ -55,6 +55,7 @@ struct ContentView: View {
             }
 
             WebViewContainer(model: model)
+                .id(model.injectionEnabled ? "with-tools" : "plain")
 
             if showTools {
                 Divider()
@@ -130,6 +131,14 @@ struct ContentView: View {
                     Label("UA", systemImage: "person.crop.rectangle")
                         .font(.subheadline)
                 }
+
+                Button {
+                    model.injectionEnabled.toggle()
+                } label: {
+                    Label("注入", systemImage: model.injectionEnabled ? "syringe.fill" : "syringe")
+                        .font(.subheadline)
+                }
+                .padding(.leading, 16)
 
                 Button {
                     withAnimation {

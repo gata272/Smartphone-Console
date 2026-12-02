@@ -18,6 +18,9 @@ final class BrowserModel: ObservableObject {
     @Published var cookies: [HTTPCookie] = []
     @Published var dataMessage: String?
     @Published var userAgentKind = "iphone"
+    @Published var injectionEnabled: Bool = UserDefaults.standard.object(forKey: "devbrowser_injection") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(injectionEnabled, forKey: "devbrowser_injection") }
+    }
 
     weak var webView: WKWebView?
     private var didLoadInitial = false
@@ -26,6 +29,9 @@ final class BrowserModel: ObservableObject {
         self.webView = webView
         if !didLoadInitial {
             didLoadInitial = true
+            loadAddress()
+        } else {
+            // WebView再生成時（注入ON/OFF切替など）は現在のURLを開き直す
             loadAddress()
         }
     }

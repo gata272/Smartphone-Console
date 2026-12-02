@@ -9,11 +9,13 @@ struct WebViewContainer: UIViewRepresentable {
         controller.add(context.coordinator, name: "console")
         controller.add(context.coordinator, name: "network")
         controller.add(context.coordinator, name: "picked")
-        controller.addUserScript(WKUserScript(
-            source: InjectionJS.source,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: false
-        ))
+        if model.injectionEnabled {
+            controller.addUserScript(WKUserScript(
+                source: InjectionJS.source,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            ))
+        }
         let config = WKWebViewConfiguration()
         config.userContentController = controller
         config.allowsInlineMediaPlayback = true
@@ -86,6 +88,7 @@ struct WebViewContainer: UIViewRepresentable {
         // MARK: - ナビゲーション
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            loopWarned = false
             Task { @MainActor in
                 model.syncFromWebView()
                 model.fetchCookies()
@@ -114,9 +117,35 @@ struct WebViewContainer: UIViewRepresentable {
 
         // MARK: - ナビゲーション可否
 
+        private var recentMainFrameLoads: [(url: String, date: Date)] = []
+        private var loopWarned = false
+
+        /// 同じURLが短時間に繰り返されたらリダイレクトループとして止める
+        private func isRedirectLoop(_ url: URL) -> Bool {
+            let key = url.absoluteString
+            let now = Date()
+            recentMainFrameLoads.append((key, now))
+            recentMainFrameLoads.removeAll { now.timeIntervalSince($0.date) > 10 }
+            let count = recentMainFrameLoads.filter { $0.url == key }.count
+            return count >= 5
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = navigationAction.request.url else {
                 decisionHandler(.allow)
+                return
+            }
+            if navigationAction.targetFrame?.isMainFrame == true,
+               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+               isRedirectLoop(url) {
+                decisionHandler(.cancel)
+                webView.stopLoading()
+                if !loopWarned {
+                    loopWarned = true
+                    Task { @MainActor in
+                        model.addConsole(level: "warn", text: "リダイレクトのループを検知して停止しました。下部バーの「注入」をOFFにすると表示できる場合があります")
+                    }
+                }
                 return
             }
             let scheme = url.scheme?.lowercased() ?? ""
