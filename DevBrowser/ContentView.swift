@@ -59,12 +59,24 @@ struct ContentView: View {
             if showTools {
                 Divider()
                 VStack(spacing: 0) {
-                    Picker("ツール", selection: $toolTab) {
-                        ForEach(toolTabs.indices, id: \.self) { index in
-                            Text(toolTabs[index]).tag(index)
+                    HStack(spacing: 8) {
+                        Picker("ツール", selection: $toolTab) {
+                            ForEach(toolTabs.indices, id: \.self) { index in
+                                Text(toolTabs[index]).tag(index)
+                            }
                         }
+                        .pickerStyle(.segmented)
+                        Button {
+                            withAnimation {
+                                showTools = false
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityLabel("パネルを閉じる")
                     }
-                    .pickerStyle(.segmented)
                     .padding(8)
 
                     Group {

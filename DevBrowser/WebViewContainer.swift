@@ -93,17 +93,57 @@ struct WebViewContainer: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            reportLoadError(error)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            reportLoadError(error)
+        }
+
+        private func reportLoadError(_ error: Error) {
+            let nsError = error as NSError
+            // 別ページへの遷移などで中断されただけの場合はエラーにしない
+            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                return
+            }
             Task { @MainActor in
                 model.addConsole(level: "error", text: "読み込み失敗：\(error.localizedDescription)")
                 model.syncFromWebView()
             }
         }
 
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            Task { @MainActor in
-                model.addConsole(level: "error", text: "読み込み失敗：\(error.localizedDescription)")
-                model.syncFromWebView()
+        // MARK: - ナビゲーション可否
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
             }
+            let scheme = url.scheme?.lowercased() ?? ""
+            if ["http", "https", "about", "data", "blob"].contains(scheme) {
+                decisionHandler(.allow)
+                return
+            }
+            // x-safari-https://... （Safariへの引き継ぎ用URL）は中身のURLをそのまま開く
+            let raw = url.absoluteString
+            if raw.hasPrefix("x-safari-"), let inner = URL(string: String(raw.dropFirst("x-safari-".count))) {
+                decisionHandler(.cancel)
+                webView.load(URLRequest(url: inner))
+                return
+            }
+            // その他のカスタムスキーム（アプリ起動用リンク）は開かず、コンソールに記録する
+            decisionHandler(.cancel)
+            Task { @MainActor in
+                model.addConsole(level: "info", text: "外部アプリ用リンクのため開きませんでした：\(raw)")
+            }
+        }
+
+        // target=_blank や window.open は同じWebViewで開く
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+                webView.load(URLRequest(url: url))
+            }
+            return nil
         }
 
         // MARK: - JSダイアログ（コンソールに記録して閉じる）
