@@ -137,8 +137,8 @@ struct ElementsToolView: View {
                                 Text("<\(selectedNode.tag)> \(selectedNode.summary)")
                                     .font(.system(.caption, design: .monospaced))
                                     .fontWeight(.bold)
-                                ForEach(selectedNode.attrs.sorted(by: { $0.key < $1.key }), id: \.key) { key, value in
-                                    Text("\(key) = \"\(value)\"")
+                                ForEach(Array(selectedNode.attrs.keys.sorted()), id: \.self) { key in
+                                    Text("\(key) = \"\(selectedNode.attrs[key] ?? "")\"")
                                         .font(.system(size: 10, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                         .textSelection(.enabled)
@@ -190,8 +190,8 @@ struct ElementsToolView: View {
                     Text("属性")
                         .font(.caption)
                         .fontWeight(.bold)
-                    ForEach(picked.attributes.sorted(by: { $0.key < $1.key }), id: \.key) { key, value in
-                        Text("\(key) = \"\(value)\"")
+                    ForEach(Array(picked.attributes.keys.sorted()), id: \.self) { key in
+                        Text("\(key) = \"\(picked.attributes[key] ?? "")\"")
                             .font(.system(size: 10, design: .monospaced))
                             .textSelection(.enabled)
                     }
@@ -199,8 +199,8 @@ struct ElementsToolView: View {
                 Text("スタイル（主要項目）")
                     .font(.caption)
                     .fontWeight(.bold)
-                ForEach(picked.styles.sorted(by: { $0.key < $1.key }), id: \.key) { key, value in
-                    Text("\(key)：\(value)")
+                ForEach(Array(picked.styles.keys.sorted()), id: \.self) { key in
+                    Text("\(key)：\(picked.styles[key] ?? "")")
                         .font(.system(size: 10, design: .monospaced))
                         .textSelection(.enabled)
                 }
