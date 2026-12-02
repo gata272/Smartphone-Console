@@ -1,0 +1,132 @@
+import SwiftUI
+import WebKit
+
+struct WebViewContainer: UIViewRepresentable {
+    @ObservedObject var model: BrowserModel
+
+    func makeUIView(context: Context) -> WKWebView {
+        let controller = WKUserContentController()
+        controller.add(context.coordinator, name: "console")
+        controller.add(context.coordinator, name: "network")
+        controller.add(context.coordinator, name: "picked")
+        controller.addUserScript(WKUserScript(
+            source: InjectionJS.source,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        ))
+        let config = WKWebViewConfiguration()
+        config.userContentController = controller
+        config.allowsInlineMediaPlayback = true
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        context.coordinator.startObserving(webView)
+        MainActor.assumeIsolated {
+            model.attach(webView)
+        }
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(model: model)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+        var model: BrowserModel
+        private var observations: [NSKeyValueObservation] = []
+
+        init(model: BrowserModel) {
+            self.model = model
+        }
+
+        func startObserving(_ webView: WKWebView) {
+            observations = [
+                webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor in self?.model.syncFromWebView() }
+                },
+                webView.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor in self?.model.syncFromWebView() }
+                },
+                webView.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor in self?.model.syncFromWebView() }
+                },
+                webView.observe(\.url, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor in self?.model.syncFromWebView() }
+                },
+                webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
+                    Task { @MainActor in self?.model.syncFromWebView() }
+                },
+            ]
+        }
+
+        // MARK: - スクリプトメッセージ
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any] else { return }
+            let name = message.name
+            Task { @MainActor in
+                switch name {
+                case "console":
+                    model.addConsole(level: body["level"] as? String ?? "log",
+                                     text: body["text"] as? String ?? "")
+                case "network":
+                    model.handleNetwork(body)
+                case "picked":
+                    model.handlePicked(body)
+                default:
+                    break
+                }
+            }
+        }
+
+        // MARK: - ナビゲーション
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Task { @MainActor in
+                model.syncFromWebView()
+                model.fetchCookies()
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            Task { @MainActor in
+                model.addConsole(level: "error", text: "読み込み失敗：\(error.localizedDescription)")
+                model.syncFromWebView()
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            Task { @MainActor in
+                model.addConsole(level: "error", text: "読み込み失敗：\(error.localizedDescription)")
+                model.syncFromWebView()
+            }
+        }
+
+        // MARK: - JSダイアログ（コンソールに記録して閉じる）
+
+        func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+            Task { @MainActor in
+                model.addConsole(level: "info", text: "alert：\(message)")
+            }
+            completionHandler()
+        }
+
+        func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+            Task { @MainActor in
+                model.addConsole(level: "info", text: "confirm：\(message) → キャンセル扱い")
+            }
+            completionHandler(false)
+        }
+
+        func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+            Task { @MainActor in
+                model.addConsole(level: "info", text: "prompt：\(prompt) → キャンセル扱い")
+            }
+            completionHandler(nil)
+        }
+    }
+}
