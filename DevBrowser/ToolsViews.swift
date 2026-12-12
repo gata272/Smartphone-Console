@@ -12,11 +12,14 @@ struct ConsoleToolView: View {
                 Text("\(model.consoleEntries.count)件")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
                 Spacer()
-                Button("消去") {
+                Button("ログを消去") {
                     model.clearConsole()
                 }
                 .font(.caption)
+                .frame(minHeight: 44)
+                .disabled(model.consoleEntries.isEmpty)
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 4)
@@ -24,6 +27,14 @@ struct ConsoleToolView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 3) {
+                        if model.consoleEntries.isEmpty {
+                            Text(model.injectionEnabled
+                                 ? "まだ出力がありません。下の欄でJavaScriptを実行するか、ページを再読み込みしてください。"
+                                 : "まだ出力がありません。ページ側のログを受け取るには、下部バーで注入をONにして再読み込みしてください。下の欄のJavaScript実行はそのまま使えます。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 8)
+                        }
                         ForEach(model.consoleEntries) { entry in
                             Text(entry.text)
                                 .font(.system(.caption, design: .monospaced))
@@ -46,14 +57,14 @@ struct ConsoleToolView: View {
 
             Divider()
             HStack(spacing: 8) {
-                TextField("JavaScriptを実行（例：document.title）", text: $input)
+                TextField("JavaScript（例: document.title）", text: $input)
                     .font(.system(.subheadline, design: .monospaced))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .onSubmit { run() }
-                Button("実行") { run() }
+                Button("JSを実行") { run() }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .frame(minHeight: 44)
                     .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(8)
@@ -93,19 +104,28 @@ struct ElementsToolView: View {
                 Text(model.injectionEnabled
                      ? (model.injectAlive == true ? "注入：動作中" : "注入：未確認（読み込み直後や切替直後は押してください）")
                      : "注入：OFF（この機能には注入ONが必要です）")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("状態を確認") {
-                    model.checkInjection()
+                if model.injectionEnabled {
+                    Button("状態を確認") {
+                        model.checkInjection()
+                    }
+                    .font(.caption)
+                    .frame(minHeight: 44)
+                } else {
+                    Button("注入をONにする") {
+                        model.injectionEnabled = true
+                    }
+                    .font(.caption)
+                    .frame(minHeight: 44)
                 }
-                .font(.caption2)
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 4)
             if let message = model.elementsMessage {
                 Text(message)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10)
@@ -116,37 +136,48 @@ struct ElementsToolView: View {
                 Button {
                     model.setPicker(!model.pickerOn)
                 } label: {
-                    Label(model.pickerOn ? "選択中…（ページをタップ）" : "要素を選択",
+                    Label(model.pickerOn ? "選択を中止" : "要素を選択",
                           systemImage: model.pickerOn ? "hand.tap.fill" : "hand.tap")
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
                 .tint(model.pickerOn ? .red : .accentColor)
+                .frame(minHeight: 44)
 
-                Button("DOMツリー") {
+                Button("DOMツリーを表示") {
                     showSource = false
                     model.fetchDomTree()
                 }
                 .font(.caption)
                 .buttonStyle(.bordered)
+                .frame(minHeight: 44)
 
-                Button("ソース") {
+                Button("ソースを表示") {
                     showSource = true
                     model.fetchSource()
                 }
                 .font(.caption)
                 .buttonStyle(.bordered)
+                .frame(minHeight: 44)
                 Spacer()
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
+            if model.pickerOn {
+                Text("ページ内の要素をタップすると、属性とスタイルがここに出ます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+            }
 
             if let picked = model.picked {
                 pickedDetail(picked)
             } else if showSource {
                 ScrollView {
                     Text(model.pageSource ?? "読み込み中…")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(.caption2, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
@@ -162,10 +193,10 @@ struct ElementsToolView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("<\(selectedNode.tag)> \(selectedNode.summary)")
                                     .font(.system(.caption, design: .monospaced))
-                                    .fontWeight(.bold)
+                                    .fontWeight(.semibold)
                                 ForEach(Array(selectedNode.attrs.keys.sorted()), id: \.self) { key in
                                     Text("\(key) = \"\(selectedNode.attrs[key] ?? "")\"")
-                                        .font(.system(size: 10, design: .monospaced))
+                                        .font(.system(.caption2, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                         .textSelection(.enabled)
                                 }
@@ -196,7 +227,7 @@ struct ElementsToolView: View {
                 HStack {
                     Text("<\(picked.tag)>")
                         .font(.system(.subheadline, design: .monospaced))
-                        .fontWeight(.bold)
+                        .fontWeight(.semibold)
                     Text(picked.rect)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -205,36 +236,39 @@ struct ElementsToolView: View {
                         model.picked = nil
                     } label: {
                         Image(systemName: "xmark.circle")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("要素の詳細を閉じる")
                 }
                 Text(picked.path)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
 
                 if !picked.attributes.isEmpty {
                     Text("属性")
                         .font(.caption)
-                        .fontWeight(.bold)
+                        .fontWeight(.semibold)
                     ForEach(Array(picked.attributes.keys.sorted()), id: \.self) { key in
                         Text("\(key) = \"\(picked.attributes[key] ?? "")\"")
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(.caption2, design: .monospaced))
                             .textSelection(.enabled)
                     }
                 }
                 Text("スタイル（主要項目）")
                     .font(.caption)
-                    .fontWeight(.bold)
+                    .fontWeight(.semibold)
                 ForEach(Array(picked.styles.keys.sorted()), id: \.self) { key in
                     Text("\(key)：\(picked.styles[key] ?? "")")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(.caption2, design: .monospaced))
                         .textSelection(.enabled)
                 }
                 Text("outerHTML")
                     .font(.caption)
-                    .fontWeight(.bold)
+                    .fontWeight(.semibold)
                 Text(picked.outerHTML)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
@@ -256,14 +290,15 @@ struct DOMNodeView: View {
             HStack(spacing: 4) {
                 if node.children.isEmpty {
                     Spacer()
-                        .frame(width: 16)
+                        .frame(width: 32)
                 } else {
                     Button {
                         expanded.toggle()
                     } label: {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9))
-                            .frame(width: 16, height: 18)
+                            .font(.caption2)
+                            .frame(width: 32, height: 36)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -272,16 +307,19 @@ struct DOMNodeView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text("<\(node.tag)>")
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(.caption2, design: .monospaced))
                         if !node.summary.isEmpty {
                             Text(node.summary)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(.caption2, design: .monospaced))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                     }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("<\(node.tag)> \(node.summary)")
             }
             .padding(.leading, CGFloat(depth) * 12)
             if expanded {
@@ -302,50 +340,68 @@ struct NetworkToolView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("\(model.networkEntries.count)件（fetch / XHR ＋ リソース）")
+                Text("\(model.networkEntries.count)件（fetch / XHRとリソース）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
                 Spacer()
-                Button("リソース更新") {
+                Button("リソースを更新") {
                     model.refreshResources()
                 }
                 .font(.caption)
-                Button("消去") {
+                .frame(minHeight: 44)
+                Button("記録を消去") {
                     model.clearNetwork()
                     selected = nil
                 }
                 .font(.caption)
+                .frame(minHeight: 44)
+                .disabled(model.networkEntries.isEmpty)
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 4)
 
+            if model.networkEntries.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(model.injectionEnabled
+                         ? "まだ記録がありません。ページを再読み込みすると、fetch / XHRとリソースがここに並びます。"
+                         : "まだ記録がありません。通信を記録するには、下部バーで注入をONにしてページを再読み込みしてください。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(10)
+            } else {
             List(Array(model.networkEntries.reversed())) { entry in
                 Button {
                     selected = entry
                 } label: {
                     HStack(spacing: 6) {
                         Text(entry.method.uppercased())
-                            .font(.system(size: 10, design: .monospaced))
-                            .fontWeight(.bold)
+                            .font(.system(.caption2, design: .monospaced))
+                            .fontWeight(.semibold)
                             .frame(width: 52, alignment: .leading)
                         Text(statusText(entry))
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(statusColor(entry))
                             .frame(width: 30, alignment: .leading)
                         Text(entry.urlPath)
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(.caption2, design: .monospaced))
                             .lineLimit(1)
                         Spacer()
                         if let duration = entry.durationMs {
                             Text("\(duration)ms")
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(.caption2, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
                 .buttonStyle(.plain)
+                .padding(.vertical, 4)
             }
             .listStyle(.plain)
+            }
 
             if let selected {
                 Divider()
@@ -353,26 +409,28 @@ struct NetworkToolView: View {
                     HStack {
                         Text("\(selected.method.uppercased()) \(statusText(selected))")
                             .font(.system(.caption, design: .monospaced))
-                            .fontWeight(.bold)
+                            .fontWeight(.semibold)
                         Spacer()
                         Button {
                             self.selected = nil
                         } label: {
                             Image(systemName: "xmark.circle")
-                                .font(.caption)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("通信の詳細を閉じる")
                     }
                     Text(selected.url)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(.caption2, design: .monospaced))
                         .textSelection(.enabled)
                         .lineLimit(3)
                     if let preview = selected.responsePreview, !preview.isEmpty {
                         Text("レスポンス")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
                         ScrollView {
                             Text(preview)
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(.caption2, design: .monospaced))
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }

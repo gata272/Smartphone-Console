@@ -26,39 +26,54 @@ struct CookiesToolView: View {
                     .font(.caption)
                     .toggleStyle(.switch)
                     .fixedSize()
+                    .frame(minHeight: 44)
                 Spacer()
                 Text("\(filtered.count)件")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Button("更新") {
+                    .monospacedDigit()
+                Button("Cookieを更新") {
                     model.fetchCookies()
                 }
                 .font(.caption)
+                .frame(minHeight: 44)
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 4)
 
+            if filtered.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(onlyCurrentSite
+                         ? "現在のサイトのCookieはありません。「現在のサイトのみ」をOFFにすると全サイト分が見えます。ログイン直後なら「Cookieを更新」を押してください。"
+                         : "Cookieはまだありません。サイトにログインしてから「Cookieを更新」を押してください。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(10)
+            } else {
             List {
                 ForEach(filtered, id: \.self) { cookie in
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
                             Text(cookie.name)
                                 .font(.system(.caption, design: .monospaced))
-                                .fontWeight(.bold)
+                                .fontWeight(.semibold)
                             if cookie.isHTTPOnly {
                                 Text("HttpOnly")
-                                    .font(.system(size: 9))
+                                    .font(.caption2)
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
-                                    .background(Color.orange.opacity(0.25))
+                                    .background(Color(.secondarySystemBackground))
                                     .clipShape(Capsule())
                             }
                             if cookie.isSecure {
                                 Text("Secure")
-                                    .font(.system(size: 9))
+                                    .font(.caption2)
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 1)
-                                    .background(Color.blue.opacity(0.2))
+                                    .background(Color(.secondarySystemBackground))
                                     .clipShape(Capsule())
                             }
                             Spacer()
@@ -68,16 +83,19 @@ struct CookiesToolView: View {
                             } label: {
                                 Image(systemName: "doc.on.doc")
                                     .font(.caption)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("\(cookie.name)の値をコピー")
                         }
                         Text(cookie.value)
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .textSelection(.enabled)
                         Text(cookie.domain + cookie.path)
-                            .font(.system(size: 10))
+                            .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
                     .padding(.vertical, 2)
@@ -89,6 +107,7 @@ struct CookiesToolView: View {
                 }
             }
             .listStyle(.plain)
+            }
 
             HStack {
                 Button {
@@ -97,13 +116,15 @@ struct CookiesToolView: View {
                 } label: {
                     Label("現在のサイト分をまとめてコピー", systemImage: "doc.on.doc")
                         .font(.caption)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(model.currentHost.isEmpty)
                 Spacer()
                 if let copiedMessage {
-                    Text(copiedMessage)
-                        .font(.caption2)
-                        .foregroundStyle(.green)
+                    Label(copiedMessage, systemImage: "checkmark")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 10)
@@ -131,26 +152,26 @@ struct DataToolView: View {
             dataButton(label: "キャッシュを削除", kinds: ["cache"])
             dataButton(label: "Cookieをすべて削除", kinds: ["cookies"])
             dataButton(label: "ローカルストレージ等を削除", kinds: ["storage"])
-            dataButton(label: "すべて削除", kinds: ["cache", "cookies", "storage"], destructive: true)
+            dataButton(label: "すべてのデータを削除", kinds: ["cache", "cookies", "storage"], destructive: true)
 
             if let message = model.dataMessage {
-                Text(message)
+                Label(message, systemImage: "checkmark")
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.secondary)
             }
             Spacer()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .confirmationDialog(
-            "\(pendingLabel)を削除しますか？",
+            "\(pendingLabel)しますか？",
             isPresented: Binding(
                 get: { pendingKinds != nil },
                 set: { if !$0 { pendingKinds = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("削除する", role: .destructive) {
+            Button(pendingLabel, role: .destructive) {
                 if let kinds = pendingKinds {
                     model.dataMessage = nil
                     model.clearData(kinds: kinds)
@@ -160,6 +181,8 @@ struct DataToolView: View {
             Button("キャンセル", role: .cancel) {
                 pendingKinds = nil
             }
+        } message: {
+            Text("この操作は取り消せません。")
         }
     }
 
@@ -170,7 +193,8 @@ struct DataToolView: View {
         } label: {
             Text(label)
                 .font(.subheadline)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.bordered)
         .tint(destructive ? .red : .accentColor)

@@ -91,6 +91,7 @@ struct WebViewContainer: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             loopWarned = false
             Task { @MainActor in
+                model.loadErrorMessage = nil
                 model.syncFromWebView()
                 model.fetchCookies()
                 model.checkInjection()
@@ -113,6 +114,7 @@ struct WebViewContainer: UIViewRepresentable {
             }
             Task { @MainActor in
                 model.addConsole(level: "error", text: "読み込み失敗：\(error.localizedDescription)")
+                model.loadErrorMessage = "ページを読み込めませんでした（\(error.localizedDescription)）。アドレスと通信を確かめて、再読み込みしてください。"
                 model.syncFromWebView()
             }
         }
@@ -146,6 +148,7 @@ struct WebViewContainer: UIViewRepresentable {
                     loopWarned = true
                     Task { @MainActor in
                         model.addConsole(level: "warn", text: "リダイレクトのループを検知して停止しました。下部バーの「注入」をOFFにすると表示できる場合があります")
+                        model.loadErrorMessage = "リダイレクトのループを検知して停止しました。下部バーで注入をOFFにしてから、再読み込みしてみてください。"
                     }
                 }
                 return

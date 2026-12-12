@@ -19,6 +19,10 @@ final class BrowserModel: ObservableObject {
     @Published var dataMessage: String?
     @Published var injectAlive: Bool?
     @Published var elementsMessage: String?
+    /// アドレス入力の不備（URLバーのすぐ下に出す）
+    @Published var addressMessage: String?
+    /// ページ読み込みの失敗（直し方つきでURLバーのすぐ下に出す）
+    @Published var loadErrorMessage: String?
     @Published var userAgentKind = "iphone"
     @Published var injectionEnabled: Bool = UserDefaults.standard.object(forKey: "devbrowser_injection") as? Bool ?? true {
         didSet { UserDefaults.standard.set(injectionEnabled, forKey: "devbrowser_injection") }
@@ -53,12 +57,23 @@ final class BrowserModel: ObservableObject {
     }
 
     func loadAddress() {
-        if let url = normalizedURL(from: urlText) {
-            webView?.load(URLRequest(url: url))
+        if urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            addressMessage = "アドレスが空です。URLか検索語を入れて、もう一度実行してください。"
+            return
         }
+        guard let url = normalizedURL(from: urlText) else {
+            addressMessage = "このアドレスは開けません。URLの綴りを確かめて、もう一度実行してください。"
+            return
+        }
+        addressMessage = nil
+        loadErrorMessage = nil
+        webView?.load(URLRequest(url: url))
     }
 
-    func reload() { webView?.reload() }
+    func reload() {
+        loadErrorMessage = nil
+        webView?.reload()
+    }
     func stop() { webView?.stopLoading() }
     func goBack() { webView?.goBack() }
     func goForward() { webView?.goForward() }
@@ -343,7 +358,7 @@ final class BrowserModel: ObservableObject {
         guard !types.isEmpty else { return }
         WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: Date.distantPast) { [weak self] in
             Task { @MainActor in
-                self?.dataMessage = "\(labels.joined(separator: "・"))を削除しました"
+                self?.dataMessage = "\(labels.joined(separator: "と"))を削除しました"
                 self?.fetchCookies()
             }
         }
