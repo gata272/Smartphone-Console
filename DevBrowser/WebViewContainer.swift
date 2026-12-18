@@ -172,12 +172,30 @@ struct WebViewContainer: UIViewRepresentable {
             }
         }
 
-        // target=_blank や window.open は同じWebViewで開く
+        // target=_blank や window.open は本物の子WebView（ポップアップ）として開く。
+        // Googleログイン（GSI）はポップアップ側の gsi/transform が window.opener へ
+        // 結果を postMessage して自分を閉じる仕組みのため、同じWebViewで開くと
+        // opener が無く、その画面で止まってしまう。
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-                webView.load(URLRequest(url: url))
+            let popup = WKWebView(frame: .zero, configuration: configuration)
+            popup.navigationDelegate = self
+            popup.uiDelegate = self
+            popup.allowsBackForwardNavigationGestures = true
+            MainActor.assumeIsolated {
+                popup.customUserAgent = model.userAgentString
+                model.popupWebView = popup
+                model.addConsole(level: "info", text: "ポップアップを開きました：\(navigationAction.request.url?.absoluteString ?? "")")
             }
-            return nil
+            return popup
+        }
+
+        // ページ側が window.close() したらポップアップを閉じる
+        func webViewDidClose(_ webView: WKWebView) {
+            MainActor.assumeIsolated {
+                if model.popupWebView === webView {
+                    model.popupWebView = nil
+                }
+            }
         }
 
         // MARK: - JSダイアログ（コンソールに記録して閉じる）
@@ -203,4 +221,15 @@ struct WebViewContainer: UIViewRepresentable {
             completionHandler(nil)
         }
     }
+}
+
+/// ポップアップ用に既存のWKWebViewをそのまま表示する
+struct PopupWebView: UIViewRepresentable {
+    var webView: WKWebView
+
+    func makeUIView(context: Context) -> WKWebView {
+        webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 }

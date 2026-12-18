@@ -32,7 +32,13 @@ final class BrowserModel: ObservableObject {
     }
 
     weak var webView: WKWebView?
+    /// window.open で開かれたポップアップ（Googleログイン等）。opener関係を保つため実物の子WebViewを持つ
+    @Published var popupWebView: WKWebView?
     private var didLoadInitial = false
+
+    func closePopup() {
+        popupWebView = nil
+    }
 
     func attach(_ webView: WKWebView) {
         self.webView = webView

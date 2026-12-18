@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 struct ContentView: View {
     @StateObject private var model = BrowserModel()
@@ -221,6 +222,28 @@ struct ContentView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { model.popupWebView != nil },
+            set: { if !$0 { model.closePopup() } }
+        )) {
+            if let popup = model.popupWebView {
+                VStack(spacing: 0) {
+                    HStack {
+                        Label("ポップアップ", systemImage: "rectangle.on.rectangle")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                        Spacer()
+                        Button("閉じる") {
+                            model.closePopup()
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    .padding(.horizontal, 12)
+                    Divider()
+                    PopupWebView(webView: popup)
+                }
+            }
         }
     }
 }
