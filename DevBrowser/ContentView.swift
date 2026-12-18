@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 struct ContentView: View {
-    @StateObject private var model = BrowserModel()
+    @StateObject private var tabs = TabsModel()
     @State private var showTools = true
     @State private var toolTab = 0
     @FocusState private var urlFocused: Bool
@@ -10,8 +10,13 @@ struct ContentView: View {
 
     private let toolTabs = ["コンソール", "要素", "Network", "Cookie", "データ"]
 
+    /// 表示中のタブ
+    private var model: BrowserModel {
+        tabs.activeTab
+    }
+
     private var userAgentLabel: String {
-        switch model.userAgentKind {
+        switch tabs.settings.userAgentKind {
         case "mac": return "UA: Mac"
         case "ipad": return "UA: iPad"
         default: return "UA: iPhone"
@@ -27,7 +32,10 @@ struct ContentView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    TextField("URLまたは検索語（例: example.com）", text: $model.urlText)
+                    TextField("URLまたは検索語（例: example.com）", text: Binding(
+                        get: { model.urlText },
+                        set: { model.urlText = $0 }
+                    ))
                         .font(.subheadline)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -79,6 +87,9 @@ struct ContentView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
 
+            // タブバー
+            tabBar
+
             // アドレス入力と読み込みの失敗は、直し方と一緒にその場に出す
             if let message = model.addressMessage ?? model.loadErrorMessage {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -102,8 +113,13 @@ struct ContentView: View {
                     .progressViewStyle(.linear)
             }
 
-            WebViewContainer(model: model)
-                .id(model.injectionEnabled ? "with-tools" : "plain")
+            ZStack {
+                WebViewContainer(model: model)
+                    .id(model.id)
+                if model.showingStartPage {
+                    StartPageView(model: model)
+                }
+            }
 
             if showTools {
                 Divider()
@@ -146,13 +162,14 @@ struct ContentView: View {
                             DataToolView(model: model)
                         }
                     }
+                    .id(model.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(height: dynamicTypeSize.isAccessibilitySize ? 380 : 300)
             }
 
             Divider()
-            // 下部バー（戻る/進む・UA・注入・ツールは畳まない）
+            // 下部バー（戻る/進む・ホーム・UA・注入・ツールは畳まない）
             HStack(spacing: 0) {
                 Button {
                     model.goBack()
@@ -176,10 +193,23 @@ struct ContentView: View {
                 .disabled(!model.canGoForward)
                 .accessibilityLabel("次のページへ進む")
 
+                Button {
+                    model.goHome()
+                } label: {
+                    Image(systemName: "house")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("スタートページへ戻る")
+
                 Spacer()
 
                 Menu {
-                    Picker("ユーザーエージェント", selection: $model.userAgentKind) {
+                    Picker("ユーザーエージェント", selection: Binding(
+                        get: { tabs.settings.userAgentKind },
+                        set: { tabs.settings.userAgentKind = $0 }
+                    )) {
                         Text("iPhone（標準）").tag("iphone")
                         Text("Mac（PC表示）").tag("mac")
                         Text("iPad").tag("ipad")
@@ -193,16 +223,16 @@ struct ContentView: View {
                 .accessibilityLabel("ユーザーエージェントを変更（現在: \(userAgentLabel)）")
 
                 Button {
-                    model.injectionEnabled.toggle()
+                    tabs.settings.injectionEnabled.toggle()
                 } label: {
-                    Label(model.injectionEnabled ? "注入ON" : "注入OFF",
-                          systemImage: model.injectionEnabled ? "syringe.fill" : "syringe")
+                    Label(tabs.settings.injectionEnabled ? "注入ON" : "注入OFF",
+                          systemImage: tabs.settings.injectionEnabled ? "syringe.fill" : "syringe")
                         .font(.subheadline)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .padding(.leading, 8)
-                .accessibilityLabel(model.injectionEnabled ? "注入をOFFにする" : "注入をONにする")
+                .accessibilityLabel(tabs.settings.injectionEnabled ? "注入をOFFにする" : "注入をONにする")
 
                 Button {
                     withAnimation(.easeOut(duration: 0.2)) {
@@ -216,9 +246,6 @@ struct ContentView: View {
                 }
                 .padding(.leading, 8)
                 .accessibilityLabel(showTools ? "ツールパネルを閉じる" : "ツールパネルを開く")
-            }
-            .onChange(of: model.userAgentKind) { _ in
-                model.applyUserAgent()
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
@@ -245,5 +272,107 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    /// タブの一覧と新規タブボタン
+    private var tabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(tabs.tabs) { tab in
+                    HStack(spacing: 2) {
+                        Text(tab.tabTitle)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .frame(maxWidth: 120, alignment: .leading)
+                        Button {
+                            tabs.closeTab(tab)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption2)
+                                .frame(width: 28, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("タブを閉じる")
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 2)
+                    .frame(height: 34)
+                    .background(tab.id == tabs.activeTabID
+                                ? Color.accentColor.opacity(0.18)
+                                : Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .onTapGesture {
+                        tabs.activate(tab)
+                    }
+                }
+                Button {
+                    tabs.addTab()
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(width: 38, height: 38)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("新しいタブを開く")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+        }
+    }
+}
+
+/// 起動時・新規タブ時のスタートページ
+struct StartPageView: View {
+    @ObservedObject var model: BrowserModel
+
+    private let shortcuts: [(name: String, url: String, icon: String)] = [
+        ("X", "https://x.com", "at"),
+        ("Google", "https://www.google.com", "magnifyingglass"),
+        ("GitHub", "https://github.com", "chevron.left.forwardslash.chevron.right"),
+        ("YouTube", "https://www.youtube.com", "play.rectangle.fill"),
+        ("Wikipedia", "https://ja.wikipedia.org", "book.closed"),
+        ("ChatGPT", "https://chatgpt.com", "sparkles"),
+    ]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 6) {
+                    Image(systemName: "wrench.and.screwdriver")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("Devブラウザ")
+                        .font(.title2)
+                        .fontWeight(.semibold)
+                    Text("URLバーにURLか検索語を入力するか、\n下のショートカットから開いてください")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, 36)
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                    ForEach(shortcuts, id: \.name) { shortcut in
+                        Button {
+                            model.loadURL(shortcut.url)
+                        } label: {
+                            VStack(spacing: 8) {
+                                Image(systemName: shortcut.icon)
+                                    .font(.title2)
+                                Text(shortcut.name)
+                                    .font(.caption)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 16)
+                            .background(Color(.secondarySystemBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(.systemBackground))
     }
 }

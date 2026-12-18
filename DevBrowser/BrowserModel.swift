@@ -3,9 +3,136 @@ import Combine
 import WebKit
 import Photos
 
+/// 全タブ共通の設定（注入ON/OFF・ユーザーエージェント）
 @MainActor
-final class BrowserModel: ObservableObject {
-    @Published var urlText = "https://x.com"
+final class BrowserSettings: ObservableObject {
+    @Published var injectionEnabled: Bool = UserDefaults.standard.object(forKey: "devbrowser_injection") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(injectionEnabled, forKey: "devbrowser_injection") }
+    }
+    @Published var userAgentKind = "iphone"
+
+    /// 種別ごとのUA文字列。
+    /// 標準（customUserAgent = nil）のWebView UAは "Version/… Safari/…" を含まず、
+    /// x.com がサーバー側で x-safari- 引き継ぎURLへ飛ばしてループするため、必ずフルSafari UAを使う
+    static func userAgentString(for kind: String) -> String {
+        switch kind {
+        case "mac":
+            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
+        case "ipad":
+            return "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
+        default:
+            return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        }
+    }
+
+    var userAgentString: String {
+        Self.userAgentString(for: userAgentKind)
+    }
+}
+
+/// タブ全体の管理（設定の変更を全タブへ反映する）
+@MainActor
+final class TabsModel: ObservableObject {
+    let settings = BrowserSettings()
+    @Published var tabs: [BrowserModel] = []
+    @Published var activeTabID = UUID()
+    private var activeSubscription: AnyCancellable?
+    private var settingsCancellables: Set<AnyCancellable> = []
+
+    init() {
+        let first = BrowserModel(settings: settings)
+        tabs = [first]
+        activeTabID = first.id
+        subscribeToActive()
+
+        // 設定の変更を画面（UA表示・注入ボタン）へ伝える
+        settings.objectWillChange
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &settingsCancellables)
+
+        // 注入ON/OFF: 全タブのユーザースクリプトを差し替え、表示中のタブは再読み込みする
+        settings.$injectionEnabled
+            .dropFirst()
+            .sink { [weak self] enabled in
+                Task { @MainActor in
+                    guard let self else { return }
+                    for tab in self.tabs {
+                        tab.updateInjectionScript(enabled: enabled)
+                    }
+                    if !self.activeTab.showingStartPage {
+                        self.activeTab.webView.reload()
+                    }
+                }
+            }
+            .store(in: &settingsCancellables)
+
+        // UA変更: 全タブに適用し、表示中のタブは再読み込みする
+        settings.$userAgentKind
+            .dropFirst()
+            .sink { [weak self] kind in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let ua = BrowserSettings.userAgentString(for: kind)
+                    for tab in self.tabs {
+                        tab.webView.customUserAgent = ua
+                    }
+                    if !self.activeTab.showingStartPage {
+                        self.activeTab.webView.reload()
+                    }
+                }
+            }
+            .store(in: &settingsCancellables)
+    }
+
+    var activeTab: BrowserModel {
+        tabs.first { $0.id == activeTabID } ?? tabs[0]
+    }
+
+    func addTab() {
+        let tab = BrowserModel(settings: settings)
+        tabs.append(tab)
+        activate(tab)
+    }
+
+    func closeTab(_ tab: BrowserModel) {
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs.remove(at: index)
+        if tabs.isEmpty {
+            let fresh = BrowserModel(settings: settings)
+            tabs = [fresh]
+            activate(fresh)
+        } else if activeTabID == tab.id {
+            activate(tabs[min(index, tabs.count - 1)])
+        }
+    }
+
+    func activate(_ tab: BrowserModel) {
+        activeTabID = tab.id
+        subscribeToActive()
+    }
+
+    /// 表示中タブの状態変化を画面へ伝える
+    private func subscribeToActive() {
+        activeSubscription = activeTab.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+}
+
+/// 1タブ分の状態とWebView
+@MainActor
+final class BrowserModel: ObservableObject, Identifiable {
+    let id = UUID()
+    let settings: BrowserSettings
+    let webView: WKWebView
+    private let coordinator: WebViewCoordinator
+    private var observations: [NSKeyValueObservation] = []
+
+    @Published var urlText = ""
+    @Published var showingStartPage = true
+    @Published var pageTitle = ""
     @Published var isLoading = false
     @Published var progress: Double = 0
     @Published var canGoBack = false
@@ -26,29 +153,100 @@ final class BrowserModel: ObservableObject {
     @Published var addressMessage: String?
     /// ページ読み込みの失敗（直し方つきでURLバーのすぐ下に出す）
     @Published var loadErrorMessage: String?
-    @Published var userAgentKind = "iphone"
-    @Published var injectionEnabled: Bool = UserDefaults.standard.object(forKey: "devbrowser_injection") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(injectionEnabled, forKey: "devbrowser_injection") }
-    }
-
-    weak var webView: WKWebView?
     /// window.open で開かれたポップアップ（Googleログイン等）。opener関係を保つため実物の子WebViewを持つ
     @Published var popupWebView: WKWebView?
-    private var didLoadInitial = false
+
+    var injectionEnabled: Bool {
+        get { settings.injectionEnabled }
+        set { settings.injectionEnabled = newValue }
+    }
+
+    var userAgentKind: String {
+        get { settings.userAgentKind }
+        set { settings.userAgentKind = newValue }
+    }
+
+    var userAgentString: String {
+        settings.userAgentString
+    }
+
+    /// タブバーに出す名前
+    var tabTitle: String {
+        if showingStartPage { return "スタート" }
+        if !pageTitle.isEmpty { return pageTitle }
+        let host = currentHost
+        return host.isEmpty ? "タブ" : host
+    }
+
+    init(settings: BrowserSettings) {
+        self.settings = settings
+        let coordinator = WebViewCoordinator()
+        self.coordinator = coordinator
+
+        let controller = WKUserContentController()
+        controller.add(coordinator, name: "console")
+        controller.add(coordinator, name: "network")
+        controller.add(coordinator, name: "picked")
+        if settings.injectionEnabled {
+            controller.addUserScript(WKUserScript(
+                source: InjectionJS.source,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            ))
+        }
+        let config = WKWebViewConfiguration()
+        config.userContentController = controller
+        config.allowsInlineMediaPlayback = true
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        self.webView = webView
+        coordinator.model = self
+        webView.navigationDelegate = coordinator
+        webView.uiDelegate = coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        webView.customUserAgent = settings.userAgentString
+        startObserving()
+    }
+
+    private func startObserving() {
+        observations = [
+            webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.syncFromWebView() }
+            },
+            webView.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.syncFromWebView() }
+            },
+            webView.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.syncFromWebView() }
+            },
+            webView.observe(\.url, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.syncFromWebView() }
+            },
+            webView.observe(\.isLoading, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.syncFromWebView() }
+            },
+            webView.observe(\.title, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.syncFromWebView() }
+            },
+        ]
+    }
+
+    /// 注入スクリプトの付け外し（次の読み込みから有効）
+    func updateInjectionScript(enabled: Bool) {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        if enabled {
+            controller.addUserScript(WKUserScript(
+                source: InjectionJS.source,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            ))
+        }
+        injectAlive = nil
+    }
 
     func closePopup() {
         popupWebView = nil
-    }
-
-    func attach(_ webView: WKWebView) {
-        self.webView = webView
-        if !didLoadInitial {
-            didLoadInitial = true
-            loadAddress()
-        } else {
-            // WebView再生成時（注入ON/OFF切替など）は現在のURLを開き直す
-            loadAddress()
-        }
     }
 
     // MARK: - ナビゲーション
@@ -76,30 +274,47 @@ final class BrowserModel: ObservableObject {
         }
         addressMessage = nil
         loadErrorMessage = nil
-        webView?.load(URLRequest(url: url))
+        showingStartPage = false
+        webView.load(URLRequest(url: url))
+    }
+
+    /// スタートページのショートカットなどから直接開く
+    func loadURL(_ string: String) {
+        urlText = string
+        loadAddress()
+    }
+
+    /// スタートページに戻る（開いていたページは裏に残る）
+    func goHome() {
+        showingStartPage = true
+        urlText = ""
+        addressMessage = nil
+        loadErrorMessage = nil
     }
 
     func reload() {
         loadErrorMessage = nil
-        webView?.reload()
+        webView.reload()
     }
-    func stop() { webView?.stopLoading() }
-    func goBack() { webView?.goBack() }
-    func goForward() { webView?.goForward() }
+    func stop() { webView.stopLoading() }
+    func goBack() { webView.goBack() }
+    func goForward() { webView.goForward() }
 
     func syncFromWebView() {
-        guard let webView else { return }
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
         isLoading = webView.isLoading
         progress = webView.estimatedProgress
-        if let url = webView.url {
+        pageTitle = webView.title ?? ""
+        // スタートページ表示中はURL欄を空のままにする（入力中の文字も上書きしない）
+        if !showingStartPage, let url = webView.url {
             urlText = url.absoluteString
         }
     }
 
     var currentHost: String {
-        webView?.url?.host ?? ""
+        if showingStartPage { return "" }
+        return webView.url?.host ?? ""
     }
 
     // MARK: - コンソール
@@ -117,7 +332,7 @@ final class BrowserModel: ObservableObject {
 
     func evaluateConsole(_ js: String) {
         let trimmed = js.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let webView else { return }
+        guard !trimmed.isEmpty else { return }
         addConsole(level: "input", text: "> " + trimmed)
         webView.evaluateJavaScript(trimmed) { [weak self] result, error in
             Task { @MainActor in
@@ -190,7 +405,6 @@ final class BrowserModel: ObservableObject {
 
     /// Performance APIから読み込み済みリソースを取り込む
     func refreshResources() {
-        guard let webView else { return }
         webView.evaluateJavaScript("window.__dbResources ? window.__dbResources() : '[]'") { [weak self] result, _ in
             Task { @MainActor in
                 guard let self,
@@ -217,7 +431,6 @@ final class BrowserModel: ObservableObject {
 
     /// 注入スクリプトが現在のページで生きているか確認する
     func checkInjection() {
-        guard let webView else { return }
         webView.evaluateJavaScript("window.__devbrowserInstalled === true") { [weak self] result, _ in
             Task { @MainActor in
                 self?.injectAlive = result as? Bool
@@ -227,11 +440,7 @@ final class BrowserModel: ObservableObject {
 
     /// 要素・DOM機能の前提として、注入スクリプトをその場で有効化する
     func ensureTools(completion: @escaping () -> Void) {
-        guard let webView else {
-            completion()
-            return
-        }
-        if !injectionEnabled {
+        if !settings.injectionEnabled {
             elementsMessage = "この機能には「注入」ONが必要です。下部バーの「注入」をONにしてから、もう一度押してください。"
             completion()
             return
@@ -242,7 +451,7 @@ final class BrowserModel: ObservableObject {
                     completion()
                     return
                 }
-                webView.evaluateJavaScript("window.__devbrowserInstalled === true") { [weak self] result, _ in
+                self.webView.evaluateJavaScript("window.__devbrowserInstalled === true") { [weak self] result, _ in
                     Task { @MainActor in
                         guard let self else {
                             completion()
@@ -268,11 +477,11 @@ final class BrowserModel: ObservableObject {
             ensureTools { [weak self] in
                 guard let self, self.injectAlive == true else { return }
                 self.pickerOn = true
-                self.webView?.evaluateJavaScript("window.__dbSetPicker && window.__dbSetPicker(true)")
+                self.webView.evaluateJavaScript("window.__dbSetPicker && window.__dbSetPicker(true)")
             }
         } else {
             pickerOn = false
-            webView?.evaluateJavaScript("window.__dbSetPicker && window.__dbSetPicker(false)")
+            webView.evaluateJavaScript("window.__dbSetPicker && window.__dbSetPicker(false)")
         }
     }
 
@@ -290,8 +499,8 @@ final class BrowserModel: ObservableObject {
 
     func fetchDomTree() {
         ensureTools { [weak self] in
-            guard let self, self.injectAlive == true, let webView = self.webView else { return }
-            webView.evaluateJavaScript("window.__dbDomTree ? window.__dbDomTree() : null") { [weak self] result, _ in
+            guard let self, self.injectAlive == true else { return }
+            self.webView.evaluateJavaScript("window.__dbDomTree ? window.__dbDomTree() : null") { [weak self] result, _ in
                 Task { @MainActor in
                     guard let self,
                           let jsonString = result as? String,
@@ -307,7 +516,6 @@ final class BrowserModel: ObservableObject {
     }
 
     func fetchSource() {
-        guard let webView else { return }
         webView.evaluateJavaScript("document.documentElement ? document.documentElement.outerHTML : ''") { [weak self] result, _ in
             Task { @MainActor in
                 self?.pageSource = result as? String
@@ -320,8 +528,8 @@ final class BrowserModel: ObservableObject {
     /// ページ内の全画像を集める（大きい順に並べる）
     func fetchPageImages() {
         ensureTools { [weak self] in
-            guard let self, self.injectAlive == true, let webView = self.webView else { return }
-            webView.evaluateJavaScript("window.__dbPageImages ? window.__dbPageImages() : '[]'") { [weak self] result, _ in
+            guard let self, self.injectAlive == true else { return }
+            self.webView.evaluateJavaScript("window.__dbPageImages ? window.__dbPageImages() : '[]'") { [weak self] result, _ in
                 Task { @MainActor in
                     guard let self,
                           let jsonString = result as? String,
@@ -354,10 +562,8 @@ final class BrowserModel: ObservableObject {
         }
         guard let url = URL(string: image.url) else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
-        if let ua = userAgentString {
-            request.setValue(ua, forHTTPHeaderField: "User-Agent")
-        }
-        if let pageURL = webView?.url {
+        request.setValue(settings.userAgentString, forHTTPHeaderField: "User-Agent")
+        if let pageURL = webView.url {
             request.setValue(pageURL.absoluteString, forHTTPHeaderField: "Referer")
         }
         if let host = url.host {
@@ -494,26 +700,5 @@ final class BrowserModel: ObservableObject {
                 self?.fetchCookies()
             }
         }
-    }
-
-    // MARK: - ユーザーエージェント
-
-    /// 種別ごとのUA文字列。
-    /// 標準（customUserAgent = nil）のWebView UAは "Version/… Safari/…" を含まず、
-    /// x.com がサーバー側で x-safari- 引き継ぎURLへ飛ばしてループするため、必ずフルSafari UAを使う
-    var userAgentString: String? {
-        switch userAgentKind {
-        case "mac":
-            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"
-        case "ipad":
-            return "Mozilla/5.0 (iPad; CPU OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
-        default:
-            return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-        }
-    }
-
-    func applyUserAgent() {
-        webView?.customUserAgent = userAgentString
-        webView?.reload()
     }
 }
