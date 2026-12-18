@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import WebKit
+import Photos
 
 @MainActor
 final class BrowserModel: ObservableObject {
@@ -13,6 +14,8 @@ final class BrowserModel: ObservableObject {
     @Published var networkEntries: [NetworkEntry] = []
     @Published var picked: PickedElement?
     @Published var pickerOn = false
+    @Published var pageImages: [PageImage]?
+    @Published var imageMessage: String?
     @Published var domRoot: DOMNode?
     @Published var pageSource: String?
     @Published var cookies: [HTTPCookie] = []
@@ -274,6 +277,7 @@ final class BrowserModel: ObservableObject {
             rect: body["rect"] as? String ?? "",
             attributes: (body["attributes"] as? [String: Any] ?? [:]).mapValues { String(describing: $0) },
             styles: (body["styles"] as? [String: Any] ?? [:]).mapValues { String(describing: $0) },
+            images: PageImage.parse(body["images"] as? [[String: Any]] ?? []),
             outerHTML: body["outerHTML"] as? String ?? ""
         )
     }
@@ -302,6 +306,128 @@ final class BrowserModel: ObservableObject {
             Task { @MainActor in
                 self?.pageSource = result as? String
             }
+        }
+    }
+
+    // MARK: - 画像の取得・保存
+
+    /// ページ内の全画像を集める（大きい順に並べる）
+    func fetchPageImages() {
+        ensureTools { [weak self] in
+            guard let self, self.injectAlive == true, let webView = self.webView else { return }
+            webView.evaluateJavaScript("window.__dbPageImages ? window.__dbPageImages() : '[]'") { [weak self] result, _ in
+                Task { @MainActor in
+                    guard let self,
+                          let jsonString = result as? String,
+                          let data = jsonString.data(using: .utf8),
+                          let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                        self?.elementsMessage = "画像一覧を取得できませんでした。ページを再読み込みしてから試してください。"
+                        return
+                    }
+                    self.pageImages = PageImage.parse(list)
+                        .sorted { $0.width * $0.height > $1.width * $1.height }
+                }
+            }
+        }
+    }
+
+    /// 画像データをダウンロードする（ログイン中のサイトでも取れるようCookie・Referer・UAを付ける）
+    func downloadImageData(_ image: PageImage) async throws -> Data {
+        if image.url.hasPrefix("data:") {
+            guard let comma = image.url.firstIndex(of: ",") else {
+                throw URLError(.badURL)
+            }
+            let payload = String(image.url[image.url.index(after: comma)...])
+            if image.url[..<comma].contains("base64"), let data = Data(base64Encoded: payload) {
+                return data
+            }
+            guard let data = payload.removingPercentEncoding?.data(using: .utf8) else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            return data
+        }
+        guard let url = URL(string: image.url) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        if let ua = userAgentString {
+            request.setValue(ua, forHTTPHeaderField: "User-Agent")
+        }
+        if let pageURL = webView?.url {
+            request.setValue(pageURL.absoluteString, forHTTPHeaderField: "Referer")
+        }
+        if let host = url.host {
+            let all: [HTTPCookie] = await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+                    continuation.resume(returning: cookies)
+                }
+            }
+            let bare = host.hasPrefix(".") ? String(host.dropFirst()) : host
+            let matched = all.filter { cookie in
+                let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+                return bare == domain || bare.hasSuffix("." + domain)
+            }
+            if !matched.isEmpty {
+                request.setValue(matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; "),
+                                 forHTTPHeaderField: "Cookie")
+            }
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(domain: "DevBrowser", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+        }
+        return data
+    }
+
+    /// 1枚を写真ライブラリに保存する。成功したらtrue
+    @discardableResult
+    func saveImageToPhotos(_ image: PageImage) async -> Bool {
+        do {
+            let data = try await downloadImageData(image)
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                imageMessage = "写真への追加が許可されていません。設定アプリでこのアプリの写真アクセスを確認してください。"
+                return false
+            }
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+            }
+            return true
+        } catch {
+            imageMessage = "保存に失敗しました：\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func saveImage(_ image: PageImage) {
+        imageMessage = "保存中…"
+        Task { @MainActor in
+            if await saveImageToPhotos(image) {
+                imageMessage = "写真ライブラリに保存しました"
+            }
+        }
+    }
+
+    /// まとめて保存（1×1などのトラッキング画像は除く）
+    func saveAllImages(_ images: [PageImage]) {
+        let targets = images.filter { !($0.width > 0 && $0.width <= 2 && $0.height <= 2) }
+        guard !targets.isEmpty else {
+            imageMessage = "保存できる画像がありません"
+            return
+        }
+        Task { @MainActor in
+            var saved = 0
+            var failed = 0
+            for (index, image) in targets.enumerated() {
+                imageMessage = "保存中… \(index + 1)/\(targets.count)"
+                if await saveImageToPhotos(image) {
+                    saved += 1
+                } else {
+                    failed += 1
+                }
+            }
+            imageMessage = failed == 0
+                ? "\(saved)枚すべて保存しました"
+                : "\(saved)枚を保存しました（\(failed)枚失敗）"
         }
     }
 

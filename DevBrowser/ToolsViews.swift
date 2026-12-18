@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - コンソール
 
@@ -93,6 +94,7 @@ struct ConsoleToolView: View {
 struct ElementsToolView: View {
     @ObservedObject var model: BrowserModel
     @State private var showSource = false
+    @State private var showImages = false
     @State private var selectedNode: DOMNode?
 
     var body: some View {
@@ -146,6 +148,7 @@ struct ElementsToolView: View {
 
                 Button("DOMツリーを表示") {
                     showSource = false
+                    showImages = false
                     model.fetchDomTree()
                 }
                 .font(.caption)
@@ -154,7 +157,18 @@ struct ElementsToolView: View {
 
                 Button("ソースを表示") {
                     showSource = true
+                    showImages = false
                     model.fetchSource()
+                }
+                .font(.caption)
+                .buttonStyle(.bordered)
+                .frame(minHeight: 44)
+
+                Button("画像一覧") {
+                    showSource = false
+                    showImages = true
+                    model.picked = nil
+                    model.fetchPageImages()
                 }
                 .font(.caption)
                 .buttonStyle(.bordered)
@@ -164,9 +178,17 @@ struct ElementsToolView: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 6)
             if model.pickerOn {
-                Text("ページ内の要素をタップすると、属性とスタイルがここに出ます。")
+                Text("ページ内の要素をタップすると、属性・スタイルと、その中の画像がここに出ます。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+            }
+            if let message = model.imageMessage {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(message.contains("失敗") || message.contains("許可") ? .red : .green)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 6)
@@ -174,6 +196,8 @@ struct ElementsToolView: View {
 
             if let picked = model.picked {
                 pickedDetail(picked)
+            } else if showImages {
+                pageImageList
             } else if showSource {
                 ScrollView {
                     Text(model.pageSource ?? "読み込み中…")
@@ -210,7 +234,7 @@ struct ElementsToolView: View {
             } else {
                 VStack {
                     Spacer()
-                    Text("「要素を選択」でページ内の要素をタップすると、\n属性やスタイルが表示されます。\n「DOMツリー」でページ構造も確認できます")
+                    Text("「要素を選択」でページ内の要素をタップすると、\n属性・スタイルと中の画像が表示されます。\n「画像一覧」ではページ内の全画像を保存できます")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -264,6 +288,23 @@ struct ElementsToolView: View {
                         .font(.system(.caption2, design: .monospaced))
                         .textSelection(.enabled)
                 }
+                if !picked.images.isEmpty {
+                    HStack {
+                        Text("この要素の画像（\(picked.images.count)件）")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                        Spacer()
+                        if picked.images.count > 1 {
+                            Button("すべて保存") {
+                                model.saveAllImages(picked.images)
+                            }
+                            .font(.caption)
+                        }
+                    }
+                    ForEach(picked.images) { image in
+                        ImageRowView(image: image, model: model)
+                    }
+                }
                 Text("outerHTML")
                     .font(.caption)
                     .fontWeight(.semibold)
@@ -274,6 +315,103 @@ struct ElementsToolView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
+        }
+    }
+}
+
+/// 画像1件の行（サムネイル・サイズ・保存・URLコピー）
+struct ImageRowView: View {
+    var image: PageImage
+    @ObservedObject var model: BrowserModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AsyncImage(url: URL(string: image.url)) { phase in
+                switch phase {
+                case .success(let loaded):
+                    loaded.resizable().scaledToFill()
+                default:
+                    Color.gray.opacity(0.25)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipped()
+            .cornerRadius(4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(image.kindText) ・ \(image.sizeText)")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                Text(image.url)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer()
+            Button {
+                UIPasteboard.general.string = image.url
+                model.imageMessage = "画像URLをコピーしました"
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("画像URLをコピー")
+            Button {
+                model.saveImage(image)
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("写真に保存")
+        }
+    }
+}
+
+extension ElementsToolView {
+    /// ページ内の全画像リスト
+    var pageImageList: some View {
+        Group {
+            if let images = model.pageImages {
+                if images.isEmpty {
+                    VStack {
+                        Spacer()
+                        Text("このページに画像が見つかりませんでした")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("ページ内の画像（\(images.count)件、大きい順）")
+                                    .font(.caption)
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                Button("すべて保存") {
+                                    model.saveAllImages(images)
+                                }
+                                .font(.caption)
+                            }
+                            ForEach(images) { image in
+                                ImageRowView(image: image, model: model)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                    }
+                }
+            } else {
+                VStack {
+                    Spacer()
+                    ProgressView("画像を集めています…")
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            }
         }
     }
 }

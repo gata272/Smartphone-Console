@@ -74,6 +74,65 @@ enum InjectionJS {
 
   var pickerOn = false, highlighted = null, prevOutline = '';
   function clearHighlight(){ if (highlighted) { highlighted.style.outline = prevOutline; highlighted = null; } }
+  function absUrl(u){
+    if (!u) return '';
+    try { return new URL(u, location.href).href; } catch(e) { return ''; }
+  }
+  function srcsetBest(ss){
+    if (!ss) return '';
+    var best = '', bestW = -1;
+    ss.split(',').forEach(function(part){
+      var bits = part.trim().split(/\s+/);
+      if (!bits[0]) return;
+      var w = 0;
+      if (bits[1]) {
+        var m = bits[1].match(/^([\d.]+)w$/); if (m) w = parseFloat(m[1]);
+        var x = bits[1].match(/^([\d.]+)x$/); if (x) w = parseFloat(x[1]) * 1000;
+      }
+      if (w >= bestW) { bestW = w; best = bits[0]; }
+    });
+    return best;
+  }
+  // 要素の中（と要素自身）にある画像URLを集める
+  function collectImages(el){
+    var out = [], seen = {};
+    function add(url, kind, w, h){
+      var abs = absUrl(url);
+      if (!abs || seen[abs] || abs.indexOf('blob:') === 0) return;
+      seen[abs] = true;
+      out.push({url: abs, kind: kind, width: w || 0, height: h || 0});
+    }
+    function fromImg(img){
+      add(img.currentSrc || img.src, 'img', img.naturalWidth, img.naturalHeight);
+      var best = srcsetBest(img.getAttribute('srcset') || '');
+      if (best) add(best, 'srcset', 0, 0);
+      ['data-src','data-original','data-lazy-src'].forEach(function(a){
+        var v = img.getAttribute(a);
+        if (v) add(v, 'lazy', img.naturalWidth, img.naturalHeight);
+      });
+    }
+    if (el.tagName === 'IMG') fromImg(el);
+    if (el.tagName === 'VIDEO' && el.poster) add(el.poster, 'poster', el.videoWidth, el.videoHeight);
+    if (el.querySelectorAll) {
+      var imgs = el.querySelectorAll('img');
+      for (var i=0;i<imgs.length && out.length<40;i++) fromImg(imgs[i]);
+      var sources = el.querySelectorAll('picture source');
+      for (var j=0;j<sources.length && out.length<40;j++){
+        var b = srcsetBest(sources[j].getAttribute('srcset') || '');
+        if (b) add(b, 'picture', 0, 0);
+      }
+      var vids = el.querySelectorAll('video[poster]');
+      for (var k=0;k<vids.length && out.length<40;k++) add(vids[k].poster, 'poster', vids[k].videoWidth, vids[k].videoHeight);
+    }
+    try {
+      var bg = window.getComputedStyle(el).backgroundImage || '';
+      var m, re = /url\(["']?([^"')]+)["']?\)/g;
+      while ((m = re.exec(bg)) !== null) add(m[1], 'background', 0, 0);
+    } catch(e) {}
+    var a = el.closest ? el.closest('a[href]') : null;
+    if (a && /\.(png|jpe?g|gif|webp|avif|svg)(\?|#|$)/i.test(a.href)) add(a.href, 'link', 0, 0);
+    return out;
+  }
   function describe(el){
     var attrs = {};
     if (el.attributes) for (var i=0;i<el.attributes.length;i++){ attrs[el.attributes[i].name] = el.attributes[i].value; }
@@ -92,6 +151,7 @@ enum InjectionJS {
     }
     return { tag: el.tagName.toLowerCase(), path: path.join(' > '), attributes: attrs, styles: styles,
              rect: Math.round(r.width)+'x'+Math.round(r.height)+' @ '+Math.round(r.left)+','+Math.round(r.top),
+             images: collectImages(el),
              outerHTML: (el.outerHTML || '').slice(0, 1500) };
   }
   function onPick(e){
@@ -124,6 +184,29 @@ enum InjectionJS {
     }
     var root = walk(document.documentElement, 0);
     return JSON.stringify(root);
+  };
+
+  // ページ内の全画像（img と video poster）
+  window.__dbPageImages = function(){
+    var out = [], seen = {};
+    function add(url, kind, w, h){
+      var abs = absUrl(url);
+      if (!abs || seen[abs] || abs.indexOf('blob:') === 0) return;
+      seen[abs] = true;
+      out.push({url: abs, kind: kind, width: w || 0, height: h || 0});
+    }
+    var imgs = document.images || [];
+    for (var i=0;i<imgs.length && out.length<300;i++){
+      var img = imgs[i];
+      add(img.currentSrc || img.src, 'img', img.naturalWidth, img.naturalHeight);
+      var best = srcsetBest(img.getAttribute('srcset') || '');
+      if (best) add(best, 'srcset', 0, 0);
+      var lazy = img.getAttribute('data-src') || img.getAttribute('data-original');
+      if (lazy) add(lazy, 'lazy', img.naturalWidth, img.naturalHeight);
+    }
+    var vids = document.querySelectorAll('video[poster]');
+    for (var j=0;j<vids.length && out.length<300;j++) add(vids[j].poster, 'poster', vids[j].videoWidth, vids[j].videoHeight);
+    return JSON.stringify(out);
   };
 
   window.__dbResources = function(){
