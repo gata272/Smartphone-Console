@@ -6,14 +6,34 @@ import UIKit
 struct ConsoleToolView: View {
     @ObservedObject var model: BrowserModel
     @State private var input = ""
+    @State private var filter = ""
+    @State private var errorsOnly = false
+
+    private var visibleEntries: [ConsoleEntry] {
+        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
+        return model.consoleEntries.filter { entry in
+            (!errorsOnly || entry.level == "error" || entry.level == "warn")
+                && (q.isEmpty || entry.text.lowercased().contains(q))
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("\(model.consoleEntries.count)件")
+                Text(filter.isEmpty && !errorsOnly ? "\(model.consoleEntries.count)件" : "\(visibleEntries.count) / \(model.consoleEntries.count)件")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                TextField("絞り込む", text: $filter)
+                    .font(.caption)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .frame(maxWidth: 140)
+                Toggle("エラーだけ", isOn: $errorsOnly)
+                    .font(.caption)
+                    .toggleStyle(.button)
+                    .frame(minHeight: 44)
                 Spacer()
                 Button("ログを消去") {
                     model.clearConsole()
@@ -28,6 +48,12 @@ struct ConsoleToolView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 3) {
+                        if !model.consoleEntries.isEmpty && visibleEntries.isEmpty {
+                            Text("絞り込みに合うログはありません。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 8)
+                        }
                         if model.consoleEntries.isEmpty {
                             Text(model.injectionEnabled
                                  ? "まだ出力がありません。下の欄でJavaScriptを実行するか、ページを再読み込みしてください。"
@@ -36,7 +62,7 @@ struct ConsoleToolView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.vertical, 8)
                         }
-                        ForEach(model.consoleEntries) { entry in
+                        ForEach(visibleEntries) { entry in
                             Text(entry.text)
                                 .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(color(for: entry.level))
@@ -474,14 +500,37 @@ struct DOMNodeView: View {
 struct NetworkToolView: View {
     @ObservedObject var model: BrowserModel
     @State private var selected: NetworkEntry?
+    @State private var filter = ""
+    @State private var failuresOnly = false
+
+    private var visibleEntries: [NetworkEntry] {
+        let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
+        return model.networkEntries.filter { entry in
+            let failed = (entry.status ?? 0) >= 400
+            return (!failuresOnly || failed)
+                && (q.isEmpty || entry.url.lowercased().contains(q)
+                    || entry.method.lowercased().contains(q)
+                    || String(entry.status ?? 0).contains(q))
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("\(model.networkEntries.count)件（fetch / XHRとリソース）")
+                Text(filter.isEmpty && !failuresOnly ? "\(model.networkEntries.count)件" : "\(visibleEntries.count) / \(model.networkEntries.count)件")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                TextField("絞り込む", text: $filter)
+                    .font(.caption)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .frame(maxWidth: 130)
+                Toggle("失敗だけ", isOn: $failuresOnly)
+                    .font(.caption)
+                    .toggleStyle(.button)
+                    .frame(minHeight: 44)
                 Spacer()
                 Button("リソースを更新") {
                     model.refreshResources()
@@ -511,7 +560,7 @@ struct NetworkToolView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(10)
             } else {
-            List(Array(model.networkEntries.reversed())) { entry in
+            List(Array(visibleEntries.reversed())) { entry in
                 Button {
                     selected = entry
                 } label: {

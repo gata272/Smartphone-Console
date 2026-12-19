@@ -5,6 +5,8 @@ struct ContentView: View {
     @StateObject private var tabs = TabsModel()
     @State private var showTools = true
     @State private var toolTab = 0
+    @AppStorage("devbrowser_tool_height") private var toolHeight: Double = 300
+    @State private var dragStartHeight: Double? = nil
     @FocusState private var urlFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -122,6 +124,22 @@ struct ContentView: View {
             }
 
             if showTools {
+                // ドラッグでツールパネルの高さを変える（保存される）
+                Capsule()
+                    .fill(Color.secondary.opacity(0.4))
+                    .frame(width: 40, height: 5)
+                    .frame(maxWidth: .infinity, minHeight: 16)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                if dragStartHeight == nil { dragStartHeight = toolHeight }
+                                let base = dragStartHeight ?? toolHeight
+                                toolHeight = min(560, max(180, base - value.translation.height))
+                            }
+                            .onEnded { _ in dragStartHeight = nil }
+                    )
+                    .accessibilityLabel("ツールパネルの高さ")
                 Divider()
                 VStack(spacing: 0) {
                     HStack(spacing: 4) {
@@ -165,7 +183,7 @@ struct ContentView: View {
                     .id(model.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(height: dynamicTypeSize.isAccessibilitySize ? 380 : 300)
+                .frame(height: dynamicTypeSize.isAccessibilitySize ? max(toolHeight, 380) : toolHeight)
             }
 
             Divider()
