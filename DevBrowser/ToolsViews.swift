@@ -260,7 +260,7 @@ struct ElementsToolView: View {
             } else {
                 VStack {
                     Spacer()
-                    Text("「要素を選択」でページ内の要素をタップすると、\n属性・スタイルと中の画像が表示されます。\n「画像一覧」ではページ内の全画像を保存できます")
+                    Text("「要素を選択」でページ内の要素をタップすると、\n属性・スタイルと中の画像・音声・動画が表示されます。\n「画像一覧」ではページ内の全画像を保存できます")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -314,6 +314,14 @@ struct ElementsToolView: View {
                         .font(.system(.caption2, design: .monospaced))
                         .textSelection(.enabled)
                 }
+                if !picked.media.isEmpty {
+                    Text("この要素の音声・動画（\(picked.media.count)件）")
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                    ForEach(picked.media) { media in
+                        MediaRowView(media: media, model: model)
+                    }
+                }
                 if !picked.images.isEmpty {
                     HStack {
                         Text("この要素の画像（\(picked.images.count)件）")
@@ -342,7 +350,69 @@ struct ElementsToolView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
         }
+        .sheet(item: Binding(
+            get: { model.downloadedMediaURL.map { MediaShareItem(url: $0) } },
+            set: { if $0 == nil { model.downloadedMediaURL = nil } }
+        )) { item in
+            ShareSheetView(url: item.url)
+        }
     }
+}
+
+/// 音声・動画1件の行（種類・長さ・ダウンロード・URLコピー）
+struct MediaRowView: View {
+    var media: PageMedia
+    @ObservedObject var model: BrowserModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: media.kind == "audio" ? "waveform" : "film")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(media.kindText) ・ \(media.durationText)\(media.isHLS ? " ・ HLS" : "")\(media.isBlob ? " ・ blob再生" : "")")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                Text(media.url)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer()
+            Button {
+                UIPasteboard.general.string = media.url
+                model.imageMessage = "\(media.kindText)URLをコピーしました"
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(media.kindText)URLをコピー")
+            Button {
+                model.downloadMedia(media)
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(media.kindText)をダウンロード")
+        }
+    }
+}
+
+private struct MediaShareItem: Identifiable {
+    let url: URL
+    var id: String { url.path }
+}
+
+private struct ShareSheetView: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 /// 画像1件の行（サムネイル・サイズ・保存・URLコピー）

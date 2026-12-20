@@ -64,6 +64,47 @@ struct PageImage: Identifiable {
     }
 }
 
+/// 選択要素内（または近くのプレイヤー）の音声・動画1件
+struct PageMedia: Identifiable {
+    var url: String
+    var kind: String    // audio / video
+    var mime: String
+    var duration: Double
+    var id: String { url }
+
+    var isBlob: Bool { url.hasPrefix("blob:") }
+    var isHLS: Bool { url.lowercased().contains(".m3u8") }
+    var kindText: String { kind == "audio" ? "音声" : "動画" }
+    var durationText: String {
+        guard duration > 0, duration.isFinite else { return "長さ不明" }
+        let s = Int(duration.rounded())
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
+                         : String(format: "%d:%02d", s / 60, s % 60)
+    }
+    var fileName: String {
+        let name = URL(string: url)?.lastPathComponent ?? ""
+        if !name.isEmpty, name.contains(".") { return name }
+        let ext: String
+        if mime.contains("mpeg") || mime.contains("mp3") { ext = "mp3" }
+        else if mime.contains("mp4") { ext = kind == "audio" ? "m4a" : "mp4" }
+        else if mime.contains("webm") { ext = "webm" }
+        else if mime.contains("ogg") { ext = "ogg" }
+        else if mime.contains("wav") { ext = "wav" }
+        else { ext = kind == "audio" ? "m4a" : "mp4" }
+        return "media.\(ext)"
+    }
+
+    static func parse(_ list: [[String: Any]]) -> [PageMedia] {
+        list.compactMap { item in
+            guard let url = item["url"] as? String, !url.isEmpty else { return nil }
+            return PageMedia(url: url,
+                             kind: item["kind"] as? String ?? "video",
+                             mime: item["mime"] as? String ?? "",
+                             duration: (item["duration"] as? NSNumber)?.doubleValue ?? 0)
+        }
+    }
+}
+
 /// 要素ピッカーで選んだ要素の情報
 struct PickedElement {
     var tag: String
@@ -72,6 +113,7 @@ struct PickedElement {
     var attributes: [String: String]
     var styles: [String: String]
     var images: [PageImage]
+    var media: [PageMedia] = []
     var outerHTML: String
 }
 

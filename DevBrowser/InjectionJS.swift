@@ -133,6 +133,60 @@ enum InjectionJS {
     if (a && /\.(png|jpe?g|gif|webp|avif|svg)(\?|#|$)/i.test(a.href)) add(a.href, 'link', 0, 0);
     return out;
   }
+  // 要素の中・近くのプレイヤーにある音声/動画URLを集める
+  function collectMedia(el){
+    var out = [], seen = {};
+    function add(url, kind, mime, duration){
+      if (!url) return;
+      var abs = url.indexOf('blob:') === 0 ? url : absUrl(url);
+      if (!abs || seen[abs]) return;
+      seen[abs] = true;
+      out.push({url: abs, kind: kind, mime: mime || '',
+                duration: (duration && isFinite(duration)) ? duration : 0});
+    }
+    function fromMedia(m){
+      var kind = m.tagName === 'AUDIO' ? 'audio' : 'video';
+      add(m.currentSrc || m.src, kind, '', m.duration);
+      ['data-src','data-url','data-file'].forEach(function(a){
+        var v = m.getAttribute(a); if (v) add(v, kind, '', m.duration);
+      });
+      var sources = m.querySelectorAll ? m.querySelectorAll('source') : [];
+      for (var i=0;i<sources.length;i++)
+        add(sources[i].src || sources[i].getAttribute('src'), kind,
+            sources[i].type || '', m.duration);
+    }
+    function scan(root){
+      if (!root || !root.querySelectorAll) return;
+      if (root.tagName === 'AUDIO' || root.tagName === 'VIDEO') fromMedia(root);
+      var list = root.querySelectorAll('audio, video');
+      for (var i=0;i<list.length && out.length<20;i++) fromMedia(list[i]);
+      var links = root.querySelectorAll('a[href]');
+      for (var j=0;j<links.length && out.length<20;j++){
+        var href = links[j].href || '';
+        if (/\.(mp3|m4a|aac|ogg|oga|wav|flac|opus)(\?|#|$)/i.test(href)) add(href, 'audio', '', 0);
+        else if (/\.(mp4|mov|webm|m4v|m3u8)(\?|#|$)/i.test(href)) add(href, 'video', '', 0);
+      }
+    }
+    scan(el);
+    // プレイヤーの操作部品をタップした場合に備え、祖先を数段さかのぼって探す
+    var cur = el;
+    for (var depth=0; depth<5 && cur && out.length===0; depth++){
+      cur = cur.parentElement;
+      if (cur) scan(cur);
+    }
+    // blob再生（MSE等）のときは、実際に読み込まれたメディアURLを候補に出す
+    if (out.length === 0 || out.every(function(m){ return m.url.indexOf('blob:') === 0; })) {
+      try {
+        var entries = performance.getEntriesByType('resource');
+        for (var k=entries.length-1;k>=0 && out.length<20;k--){
+          var name = entries[k].name || '';
+          if (/\.(mp3|m4a|aac|ogg|oga|wav|flac|opus)(\?|#|$)/i.test(name)) add(name, 'audio', '', 0);
+          else if (/\.(mp4|mov|webm|m4v|m3u8)(\?|#|$)/i.test(name)) add(name, 'video', '', 0);
+        }
+      } catch(e) {}
+    }
+    return out;
+  }
   function describe(el){
     var attrs = {};
     if (el.attributes) for (var i=0;i<el.attributes.length;i++){ attrs[el.attributes[i].name] = el.attributes[i].value; }
@@ -151,7 +205,7 @@ enum InjectionJS {
     }
     return { tag: el.tagName.toLowerCase(), path: path.join(' > '), attributes: attrs, styles: styles,
              rect: Math.round(r.width)+'x'+Math.round(r.height)+' @ '+Math.round(r.left)+','+Math.round(r.top),
-             images: collectImages(el),
+             images: collectImages(el), media: collectMedia(el),
              outerHTML: (el.outerHTML || '').slice(0, 1500) };
   }
   function onPick(e){

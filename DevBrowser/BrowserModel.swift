@@ -493,6 +493,7 @@ final class BrowserModel: ObservableObject, Identifiable {
             attributes: (body["attributes"] as? [String: Any] ?? [:]).mapValues { String(describing: $0) },
             styles: (body["styles"] as? [String: Any] ?? [:]).mapValues { String(describing: $0) },
             images: PageImage.parse(body["images"] as? [[String: Any]] ?? []),
+            media: PageMedia.parse(body["media"] as? [[String: Any]] ?? []),
             outerHTML: body["outerHTML"] as? String ?? ""
         )
     }
@@ -640,6 +641,79 @@ final class BrowserModel: ObservableObject, Identifiable {
             imageMessage = failed == 0
                 ? "\(saved)枚すべて保存しました"
                 : "\(saved)枚を保存しました（\(failed)枚失敗）"
+        }
+    }
+
+    // MARK: - 音声・動画のダウンロード
+
+    @Published var downloadedMediaURL: URL?
+
+    /// 音声・動画をファイルとしてダウンロードし、共有シートで保存できるようにする。
+    /// 動画は写真ライブラリへの保存も試みる。
+    func downloadMedia(_ media: PageMedia) {
+        if media.isBlob {
+            imageMessage = "このプレイヤーはblob再生のため、直接ダウンロードできません。候補のURLがあればそちらを試してください。"
+            return
+        }
+        if media.isHLS {
+            imageMessage = "HLS（.m3u8）配信のため、そのままでは1ファイルにできません。URLコピーで控えてください。"
+            return
+        }
+        guard let url = URL(string: media.url) else {
+            imageMessage = "ダウンロードに失敗しました：URLが不正です"
+            return
+        }
+        imageMessage = "\(media.kindText)をダウンロード中…"
+        Task { @MainActor in
+            do {
+                var request = URLRequest(url: url)
+                request.setValue(settings.userAgentString, forHTTPHeaderField: "User-Agent")
+                if let pageURL = webView.url {
+                    request.setValue(pageURL.absoluteString, forHTTPHeaderField: "Referer")
+                }
+                if let host = url.host {
+                    let all: [HTTPCookie] = await withCheckedContinuation { continuation in
+                        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+                            continuation.resume(returning: cookies)
+                        }
+                    }
+                    let bare = host.hasPrefix(".") ? String(host.dropFirst()) : host
+                    let matched = all.filter { cookie in
+                        let domain = cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : cookie.domain
+                        return bare == domain || bare.hasSuffix("." + domain)
+                    }
+                    if !matched.isEmpty {
+                        request.setValue(matched.map { "\($0.name)=\($0.value)" }.joined(separator: "; "),
+                                         forHTTPHeaderField: "Cookie")
+                    }
+                }
+                let (tempURL, response) = try await URLSession.shared.download(for: request)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    throw NSError(domain: "DevBrowser", code: http.statusCode,
+                                  userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+                }
+                let dest = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(media.fileName)
+                try? FileManager.default.removeItem(at: dest)
+                try FileManager.default.moveItem(at: tempURL, to: dest)
+                let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? nil
+                let sizeText = size.map {
+                    ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+                } ?? ""
+                if media.kind == "video" {
+                    let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+                    if status == .authorized || status == .limited {
+                        try? await PHPhotoLibrary.shared().performChanges {
+                            PHAssetCreationRequest.forAsset()
+                                .addResource(with: .video, fileURL: dest, options: nil)
+                        }
+                    }
+                }
+                downloadedMediaURL = dest
+                imageMessage = "\(media.kindText)をダウンロードしました（\(sizeText)）。共有先で「ファイルに保存」を選んでください。"
+            } catch {
+                imageMessage = "ダウンロードに失敗しました：\(error.localizedDescription)"
+            }
         }
     }
 
