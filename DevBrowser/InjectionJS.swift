@@ -189,7 +189,10 @@ enum InjectionJS {
   }
   function describe(el){
     var attrs = {};
-    if (el.attributes) for (var i=0;i<el.attributes.length;i++){ attrs[el.attributes[i].name] = el.attributes[i].value; }
+    if (el.attributes) for (var i=0;i<el.attributes.length;i++){
+      var v = el.attributes[i].value;
+      attrs[el.attributes[i].name] = v.length > 200 ? v.slice(0, 200) + '…（' + v.length + '文字）' : v;
+    }
     var cs = window.getComputedStyle(el);
     var styleKeys = ['display','position','color','background-color','font-size','font-weight','margin','padding','width','height','visibility','opacity','z-index'];
     var styles = {};

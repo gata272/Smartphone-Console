@@ -371,10 +371,10 @@ struct MediaRowView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(media.kindText) ・ \(media.durationText)\(media.isHLS ? " ・ HLS" : "")\(media.isBlob ? " ・ blob再生" : "")")
+                Text("\(media.kindText) ・ \(media.durationText)\(media.isHLS ? " ・ HLS" : "")\(media.isBlob ? " ・ blob再生" : "")\(media.isData ? " ・ データ埋め込み" : "")")
                     .font(.caption)
                     .fontWeight(.semibold)
-                Text(media.url)
+                Text(media.isData ? "data:埋め込み（\(media.url.count)文字）" : media.url)
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

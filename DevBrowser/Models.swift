@@ -73,6 +73,7 @@ struct PageMedia: Identifiable {
     var id: String { url }
 
     var isBlob: Bool { url.hasPrefix("blob:") }
+    var isData: Bool { url.hasPrefix("data:") }
     var isHLS: Bool { url.lowercased().contains(".m3u8") }
     var kindText: String { kind == "audio" ? "音声" : "動画" }
     var durationText: String {
@@ -82,6 +83,17 @@ struct PageMedia: Identifiable {
                          : String(format: "%d:%02d", s / 60, s % 60)
     }
     var fileName: String {
+        if isData {
+            // data:audio/mp4;base64,... のMIMEから拡張子を決める
+            let header = url.prefix(40).lowercased()
+            if header.contains("audio/mp4") || header.contains("audio/x-m4a") { return "media.m4a" }
+            if header.contains("audio/mpeg") { return "media.mp3" }
+            if header.contains("audio/wav") { return "media.wav" }
+            if header.contains("audio/ogg") { return "media.ogg" }
+            if header.contains("video/mp4") { return "media.mp4" }
+            if header.contains("video/webm") { return "media.webm" }
+            return kind == "audio" ? "media.m4a" : "media.mp4"
+        }
         let name = URL(string: url)?.lastPathComponent ?? ""
         if !name.isEmpty, name.contains(".") { return name }
         let ext: String

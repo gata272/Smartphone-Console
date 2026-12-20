@@ -659,6 +659,43 @@ final class BrowserModel: ObservableObject, Identifiable {
             imageMessage = "HLS（.m3u8）配信のため、そのままでは1ファイルにできません。URLコピーで控えてください。"
             return
         }
+        // data:埋め込み（base64）はその場でファイルに書き出す
+        if media.isData {
+            imageMessage = "\(media.kindText)を保存中…"
+            Task { @MainActor in
+                do {
+                    guard let comma = media.url.firstIndex(of: ",") else {
+                        throw URLError(.badURL)
+                    }
+                    let header = media.url[..<comma]
+                    let payload = String(media.url[media.url.index(after: comma)...])
+                    let data: Data
+                    if header.contains("base64") {
+                        guard let decoded = Data(base64Encoded: payload,
+                                                 options: .ignoreUnknownCharacters) else {
+                            throw URLError(.cannotDecodeContentData)
+                        }
+                        data = decoded
+                    } else {
+                        guard let decoded = payload.removingPercentEncoding?
+                            .data(using: .utf8) else {
+                            throw URLError(.cannotDecodeContentData)
+                        }
+                        data = decoded
+                    }
+                    let dest = FileManager.default.temporaryDirectory
+                        .appendingPathComponent(media.fileName)
+                    try data.write(to: dest, options: .atomic)
+                    downloadedMediaURL = dest
+                    let sizeText = ByteCountFormatter.string(
+                        fromByteCount: Int64(data.count), countStyle: .file)
+                    imageMessage = "\(media.kindText)を保存しました（\(sizeText)）。共有先で「ファイルに保存」を選んでください。"
+                } catch {
+                    imageMessage = "ダウンロードに失敗しました：\(error.localizedDescription)"
+                }
+            }
+            return
+        }
         guard let url = URL(string: media.url) else {
             imageMessage = "ダウンロードに失敗しました：URLが不正です"
             return
