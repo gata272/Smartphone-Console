@@ -57,7 +57,7 @@ struct ConsoleToolView: View {
                         if model.consoleEntries.isEmpty {
                             Text(model.injectionEnabled
                                  ? "まだ出力がありません。下の欄でJavaScriptを実行するか、ページを再読み込みしてください。"
-                                 : "まだ出力がありません。ページ側のログを受け取るには、下部バーで注入をONにして再読み込みしてください。下の欄のJavaScript実行はそのまま使えます。")
+                                 : "まだ出力がありません。ページ側のログを受け取るには、下部バーの「…」メニューで注入をONにして再読み込みしてください。下の欄のJavaScript実行はそのまま使えます。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .padding(.vertical, 8)
@@ -622,7 +622,7 @@ struct NetworkToolView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(model.injectionEnabled
                          ? "まだ記録がありません。ページを再読み込みすると、fetch / XHRとリソースがここに並びます。"
-                         : "まだ記録がありません。通信を記録するには、下部バーで注入をONにしてページを再読み込みしてください。")
+                         : "まだ記録がありません。通信を記録するには、下部バーの「…」メニューで注入をONにしてページを再読み込みしてください。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()

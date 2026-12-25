@@ -111,8 +111,8 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
                 loopWarned = true
                 if let model {
                     Task { @MainActor in
-                        model.addConsole(level: "warn", text: "リダイレクトのループを検知して停止しました。下部バーの「注入」をOFFにすると表示できる場合があります")
-                        model.loadErrorMessage = "リダイレクトのループを検知して停止しました。下部バーで注入をOFFにしてから、再読み込みしてみてください。"
+                        model.addConsole(level: "warn", text: "リダイレクトのループを検知して停止しました。下部バーの「…」メニューで注入をOFFにすると表示できる場合があります")
+                        model.loadErrorMessage = "リダイレクトのループを検知して停止しました。下部バーの「…」メニューで注入をOFFにしてから、再読み込みしてみてください。"
                     }
                 }
             }

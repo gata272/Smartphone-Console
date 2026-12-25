@@ -30,20 +30,95 @@ final class BrowserSettings: ObservableObject {
     }
 }
 
-/// タブ全体の管理（設定の変更を全タブへ反映する）
+/// 永続化する1タブ分の状態（タスクキル後の復元用）
+struct PersistedTabState: Codable {
+    var id: UUID
+    var urlString: String?
+    var title: String
+    var showingStartPage: Bool
+}
+
+/// 永続化する1ウィンドウ分の状態
+struct PersistedWindowState: Codable {
+    var id: UUID
+    var name: String
+    /// 既存データ（従来の共通ストア）を引き継ぐ最初のウィンドウかどうか
+    var usesDefaultDataStore: Bool
+    var activeTabID: UUID
+    var tabs: [PersistedTabState]
+}
+
+/// 永続化するブラウザ全体の状態
+struct PersistedBrowserState: Codable {
+    var activeWindowID: UUID
+    var nextWindowNumber: Int
+    var windows: [PersistedWindowState]
+}
+
+/// 1ウィンドウ分の状態。タブとは別に複数持てて、Cookie・キャッシュ等の
+/// サイトデータはウィンドウごとに分離される（WKWebsiteDataStoreを分ける）。
+@MainActor
+final class BrowserWindowModel: ObservableObject, Identifiable {
+    let id: UUID
+    @Published var name: String
+    let usesDefaultDataStore: Bool
+    let dataStore: WKWebsiteDataStore
+    @Published var tabs: [BrowserModel]
+    @Published var activeTabID: UUID
+
+    init(id: UUID, name: String, usesDefaultDataStore: Bool,
+         dataStore: WKWebsiteDataStore, tabs: [BrowserModel], activeTabID: UUID) {
+        self.id = id
+        self.name = name
+        self.usesDefaultDataStore = usesDefaultDataStore
+        self.dataStore = dataStore
+        self.tabs = tabs
+        self.activeTabID = activeTabID
+    }
+
+    var activeTab: BrowserModel {
+        tabs.first { $0.id == activeTabID } ?? tabs[0]
+    }
+}
+
+/// ウィンドウとタブ全体の管理（設定の変更を全タブへ反映し、構成を永続化する）
 @MainActor
 final class TabsModel: ObservableObject {
     let settings = BrowserSettings()
-    @Published var tabs: [BrowserModel] = []
-    @Published var activeTabID = UUID()
-    private var activeSubscription: AnyCancellable?
+    @Published var windows: [BrowserWindowModel] = []
+    @Published var activeWindowID = UUID()
+    private var nextWindowNumber = 2
+    private var activeTabSubscription: AnyCancellable?
+    private var activeWindowSubscription: AnyCancellable?
     private var settingsCancellables: Set<AnyCancellable> = []
 
+    private static let stateKey = "devbrowser_windows_v1"
+
     init() {
-        let first = BrowserModel(settings: settings)
-        tabs = [first]
-        activeTabID = first.id
+        if let restored = Self.loadPersistedState(), !restored.windows.isEmpty {
+            nextWindowNumber = max(2, restored.nextWindowNumber)
+            windows = restored.windows.map { windowState in
+                makeWindow(from: windowState)
+            }
+            activeWindowID = windows.first { $0.id == restored.activeWindowID }?.id ?? windows[0].id
+        } else {
+            // 初回は従来の共通ストアを使うウィンドウを1つ作り、既存のログイン状態を引き継ぐ
+            let window = makeWindow(
+                from: PersistedWindowState(
+                    id: UUID(),
+                    name: "ウィンドウ1",
+                    usesDefaultDataStore: true,
+                    activeTabID: UUID(),
+                    tabs: []
+                )
+            )
+            windows = [window]
+            activeWindowID = window.id
+        }
         subscribeToActive()
+        // 表示中ウィンドウの表示中タブだけ、復元URLを読み込む（他はタブを開いた時に読み込む）
+        activeTab.loadPendingRestoreIfNeeded()
+        saveState()
 
         // 設定の変更を画面（UA表示・注入ボタン）へ伝える
         settings.objectWillChange
@@ -58,7 +133,7 @@ final class TabsModel: ObservableObject {
             .sink { [weak self] enabled in
                 Task { @MainActor in
                     guard let self else { return }
-                    for tab in self.tabs {
+                    for tab in self.allTabs {
                         tab.updateInjectionScript(enabled: enabled)
                     }
                     if !self.activeTab.showingStartPage {
@@ -75,7 +150,7 @@ final class TabsModel: ObservableObject {
                 Task { @MainActor in
                     guard let self else { return }
                     let ua = BrowserSettings.userAgentString(for: kind)
-                    for tab in self.tabs {
+                    for tab in self.allTabs {
                         tab.webView.customUserAgent = ua
                     }
                     if !self.activeTab.showingStartPage {
@@ -86,36 +161,197 @@ final class TabsModel: ObservableObject {
             .store(in: &settingsCancellables)
     }
 
-    var activeTab: BrowserModel {
-        tabs.first { $0.id == activeTabID } ?? tabs[0]
+    // MARK: - 現在のウィンドウ／タブ
+
+    var activeWindow: BrowserWindowModel {
+        windows.first { $0.id == activeWindowID } ?? windows[0]
     }
 
+    /// 表示中ウィンドウのタブ一覧
+    var tabs: [BrowserModel] {
+        activeWindow.tabs
+    }
+
+    var activeTabID: UUID {
+        activeWindow.activeTabID
+    }
+
+    var activeTab: BrowserModel {
+        activeWindow.activeTab
+    }
+
+    private var allTabs: [BrowserModel] {
+        windows.flatMap { $0.tabs }
+    }
+
+    // MARK: - ウィンドウ操作
+
+    func addWindow() {
+        let window = makeWindow(
+            from: PersistedWindowState(
+                id: UUID(),
+                name: "ウィンドウ\(nextWindowNumber)",
+                usesDefaultDataStore: false,
+                activeTabID: UUID(),
+                tabs: []
+            )
+        )
+        nextWindowNumber += 1
+        windows.append(window)
+        activateWindow(window)
+    }
+
+    /// ウィンドウを閉じる。そのウィンドウ専用のサイトデータ（Cookie・キャッシュ等）も削除する。
+    /// 従来の共通ストアを使う最初のウィンドウは、既存データへ到達できなくなるため閉じられない。
+    func closeWindow(_ window: BrowserWindowModel) {
+        guard windows.count > 1, !window.usesDefaultDataStore,
+              let index = windows.firstIndex(where: { $0.id == window.id }) else { return }
+        let windowID = window.id
+        windows.remove(at: index)
+        // データストア削除の前提として、先にタブ（WKWebView）を解放する
+        window.tabs = []
+        if activeWindowID == windowID {
+            activateWindow(windows[min(index, windows.count - 1)])
+        } else {
+            saveState()
+        }
+        // メニュー等のクロージャがウィンドウを掴んでいる場合があるため、少し待ってから削除する
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            WKWebsiteDataStore.remove(forIdentifier: windowID) { error in
+                guard error != nil else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    WKWebsiteDataStore.remove(forIdentifier: windowID) { _ in }
+                }
+            }
+        }
+    }
+
+    func activateWindow(_ window: BrowserWindowModel) {
+        activeWindowID = window.id
+        subscribeToActive()
+        activeTab.loadPendingRestoreIfNeeded()
+        saveState()
+    }
+
+    func renameActiveWindow(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        activeWindow.name = trimmed
+        objectWillChange.send()
+        saveState()
+    }
+
+    // MARK: - タブ操作（表示中ウィンドウに対して）
+
     func addTab() {
-        let tab = BrowserModel(settings: settings)
-        tabs.append(tab)
+        let window = activeWindow
+        let tab = makeTab(windowID: window.id, dataStore: window.dataStore, persisted: nil)
+        window.tabs.append(tab)
         activate(tab)
     }
 
     func closeTab(_ tab: BrowserModel) {
-        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        tabs.remove(at: index)
-        if tabs.isEmpty {
-            let fresh = BrowserModel(settings: settings)
-            tabs = [fresh]
+        let window = activeWindow
+        guard let index = window.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        window.tabs.remove(at: index)
+        if window.tabs.isEmpty {
+            let fresh = makeTab(windowID: window.id, dataStore: window.dataStore, persisted: nil)
+            window.tabs = [fresh]
             activate(fresh)
-        } else if activeTabID == tab.id {
-            activate(tabs[min(index, tabs.count - 1)])
+        } else if window.activeTabID == tab.id {
+            activate(window.tabs[min(index, window.tabs.count - 1)])
+        } else {
+            saveState()
         }
     }
 
     func activate(_ tab: BrowserModel) {
-        activeTabID = tab.id
+        activeWindow.activeTabID = tab.id
         subscribeToActive()
+        tab.loadPendingRestoreIfNeeded()
+        saveState()
     }
 
-    /// 表示中タブの状態変化を画面へ伝える
+    // MARK: - 生成と永続化
+
+    private func makeWindow(from state: PersistedWindowState) -> BrowserWindowModel {
+        // ウィンドウごとに専用のデータストアを持つ。
+        // forIdentifier: のストアは同じUUIDで再取得でき、アプリ終了後も中身が残る（iOS 17+）。
+        let dataStore = state.usesDefaultDataStore
+            ? WKWebsiteDataStore.default()
+            : WKWebsiteDataStore(forIdentifier: state.id)
+        let tabStates = state.tabs.isEmpty
+            ? [PersistedTabState(id: UUID(), urlString: nil, title: "", showingStartPage: true)]
+            : state.tabs
+        let tabs = tabStates.map { tabState in
+            makeTab(windowID: state.id, dataStore: dataStore, persisted: tabState)
+        }
+        let activeTabID = tabs.first { $0.id == state.activeTabID }?.id ?? tabs[0].id
+        return BrowserWindowModel(
+            id: state.id,
+            name: state.name,
+            usesDefaultDataStore: state.usesDefaultDataStore,
+            dataStore: dataStore,
+            tabs: tabs,
+            activeTabID: activeTabID
+        )
+    }
+
+    private func makeTab(windowID: UUID, dataStore: WKWebsiteDataStore,
+                         persisted: PersistedTabState?) -> BrowserModel {
+        let tab = BrowserModel(
+            settings: settings,
+            id: persisted?.id ?? UUID(),
+            windowID: windowID,
+            dataStore: dataStore,
+            restoredURLString: persisted?.urlString,
+            restoredTitle: persisted?.title ?? "",
+            showingStartPage: persisted?.showingStartPage ?? true
+        )
+        tab.onStateChange = { [weak self] in
+            self?.saveState()
+        }
+        return tab
+    }
+
+    /// ウィンドウ／タブ構成を保存する（タスクキル後の復元用）
+    func saveState() {
+        let state = PersistedBrowserState(
+            activeWindowID: activeWindowID,
+            nextWindowNumber: nextWindowNumber,
+            windows: windows.map { window in
+                PersistedWindowState(
+                    id: window.id,
+                    name: window.name,
+                    usesDefaultDataStore: window.usesDefaultDataStore,
+                    activeTabID: window.activeTabID,
+                    tabs: window.tabs.map { tab in
+                        PersistedTabState(
+                            id: tab.id,
+                            urlString: tab.persistedURLString,
+                            title: tab.pageTitle,
+                            showingStartPage: tab.showingStartPage
+                        )
+                    }
+                )
+            }
+        )
+        if let data = try? JSONEncoder().encode(state) {
+            UserDefaults.standard.set(data, forKey: Self.stateKey)
+        }
+    }
+
+    private static func loadPersistedState() -> PersistedBrowserState? {
+        guard let data = UserDefaults.standard.data(forKey: stateKey) else { return nil }
+        return try? JSONDecoder().decode(PersistedBrowserState.self, from: data)
+    }
+
+    /// 表示中ウィンドウ／タブの状態変化を画面へ伝える
     private func subscribeToActive() {
-        activeSubscription = activeTab.objectWillChange.sink { [weak self] _ in
+        activeWindowSubscription = activeWindow.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        activeTabSubscription = activeTab.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
     }
@@ -124,9 +360,22 @@ final class TabsModel: ObservableObject {
 /// 1タブ分の状態とWebView
 @MainActor
 final class BrowserModel: ObservableObject, Identifiable {
-    let id = UUID()
+    let id: UUID
+    /// このタブが属するウィンドウ
+    let windowID: UUID
+    /// このウィンドウ専用のサイトデータストア（Cookie・キャッシュ等はウィンドウごとに分離）
+    let dataStore: WKWebsiteDataStore
     let settings: BrowserSettings
     let webView: WKWebView
+    /// URL・タイトル・スタートページ表示が変わったときに呼ばれる（構成の永続化用）
+    var onStateChange: (() -> Void)?
+    /// 復元待ちのURL（タブを開いたときに読み込む）
+    private var pendingRestoreURL: URL?
+    /// 最後に読み込みを指示した／確定したURL（永続化用）
+    private var lastKnownURL: URL?
+    private var lastPersistedSignature = ""
+    /// Webページの縦スクロール位置（上下バーの自動非表示用）
+    @Published var scrollY: CGFloat = 0
     private let coordinator: WebViewCoordinator
     private var observations: [NSKeyValueObservation] = []
 
@@ -178,8 +427,22 @@ final class BrowserModel: ObservableObject, Identifiable {
         return host.isEmpty ? "タブ" : host
     }
 
-    init(settings: BrowserSettings) {
+    init(settings: BrowserSettings, id: UUID = UUID(), windowID: UUID = UUID(),
+         dataStore: WKWebsiteDataStore = .default(),
+         restoredURLString: String? = nil, restoredTitle: String = "",
+         showingStartPage: Bool = true) {
+        self.id = id
+        self.windowID = windowID
+        self.dataStore = dataStore
         self.settings = settings
+        self.showingStartPage = showingStartPage
+        self.pageTitle = restoredTitle
+        if !showingStartPage, let restoredURLString,
+           let url = URL(string: restoredURLString) {
+            self.pendingRestoreURL = url
+            self.lastKnownURL = url
+            self.urlText = restoredURLString
+        }
         let coordinator = WebViewCoordinator()
         self.coordinator = coordinator
 
@@ -195,6 +458,7 @@ final class BrowserModel: ObservableObject, Identifiable {
             ))
         }
         let config = WKWebViewConfiguration()
+        config.websiteDataStore = dataStore
         config.userContentController = controller
         config.allowsInlineMediaPlayback = true
 
@@ -228,6 +492,16 @@ final class BrowserModel: ObservableObject, Identifiable {
             webView.observe(\.title, options: [.new]) { [weak self] _, _ in
                 Task { @MainActor in self?.syncFromWebView() }
             },
+            webView.scrollView.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
+                // プログラム的なスクロール（アンカー移動・高さ変化の補正等）ではバーを動かさない。
+                // 毎フレームの再描画を避けるため、一定量動いたときだけ通知する。
+                guard scrollView.isDragging || scrollView.isDecelerating else { return }
+                let y = scrollView.contentOffset.y
+                Task { @MainActor in
+                    guard let self, abs(y - self.scrollY) >= 16 else { return }
+                    self.scrollY = y
+                }
+            },
         ]
     }
 
@@ -247,6 +521,32 @@ final class BrowserModel: ObservableObject, Identifiable {
 
     func closePopup() {
         popupWebView = nil
+    }
+
+    /// 永続化するURL（スタートページ表示中は保存しない）
+    var persistedURLString: String? {
+        if showingStartPage { return nil }
+        if let url = webView.url ?? pendingRestoreURL ?? lastKnownURL {
+            return url.absoluteString
+        }
+        let trimmed = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("http") ? trimmed : nil
+    }
+
+    /// 復元待ちURLがあれば読み込む（起動時・タブ／ウィンドウ切替時）
+    func loadPendingRestoreIfNeeded() {
+        guard let url = pendingRestoreURL else { return }
+        pendingRestoreURL = nil
+        showingStartPage = false
+        webView.load(URLRequest(url: url))
+    }
+
+    /// 保存すべき状態が変わっていたら、構成の保存を依頼する
+    private func notifyStateIfChanged() {
+        let signature = "\(showingStartPage)|\(persistedURLString ?? "")|\(pageTitle)"
+        guard signature != lastPersistedSignature else { return }
+        lastPersistedSignature = signature
+        onStateChange?()
     }
 
     // MARK: - ナビゲーション
@@ -275,7 +575,10 @@ final class BrowserModel: ObservableObject, Identifiable {
         addressMessage = nil
         loadErrorMessage = nil
         showingStartPage = false
+        pendingRestoreURL = nil
+        lastKnownURL = url
         webView.load(URLRequest(url: url))
+        notifyStateIfChanged()
     }
 
     /// スタートページのショートカットなどから直接開く
@@ -290,6 +593,7 @@ final class BrowserModel: ObservableObject, Identifiable {
         urlText = ""
         addressMessage = nil
         loadErrorMessage = nil
+        notifyStateIfChanged()
     }
 
     func reload() {
@@ -305,11 +609,20 @@ final class BrowserModel: ObservableObject, Identifiable {
         canGoForward = webView.canGoForward
         isLoading = webView.isLoading
         progress = webView.estimatedProgress
-        pageTitle = webView.title ?? ""
+        if let title = webView.title, !title.isEmpty {
+            pageTitle = title
+        } else if !webView.isLoading, webView.url != nil {
+            // 復元読み込み中は保存済みタイトルを空で上書きしない
+            pageTitle = ""
+        }
+        if let url = webView.url {
+            lastKnownURL = url
+        }
         // スタートページ表示中はURL欄を空のままにする（入力中の文字も上書きしない）
         if !showingStartPage, let url = webView.url {
             urlText = url.absoluteString
         }
+        notifyStateIfChanged()
     }
 
     var currentHost: String {
@@ -441,7 +754,7 @@ final class BrowserModel: ObservableObject, Identifiable {
     /// 要素・DOM機能の前提として、注入スクリプトをその場で有効化する
     func ensureTools(completion: @escaping () -> Void) {
         if !settings.injectionEnabled {
-            elementsMessage = "この機能には「注入」ONが必要です。下部バーの「注入」をONにしてから、もう一度押してください。"
+            elementsMessage = "この機能には「注入」ONが必要です。下部バーの「…」メニューで注入をONにしてから、もう一度押してください。"
             completion()
             return
         }
@@ -569,7 +882,7 @@ final class BrowserModel: ObservableObject, Identifiable {
         }
         if let host = url.host {
             let all: [HTTPCookie] = await withCheckedContinuation { continuation in
-                WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+                dataStore.httpCookieStore.getAllCookies { cookies in
                     continuation.resume(returning: cookies)
                 }
             }
@@ -710,7 +1023,7 @@ final class BrowserModel: ObservableObject, Identifiable {
                 }
                 if let host = url.host {
                     let all: [HTTPCookie] = await withCheckedContinuation { continuation in
-                        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+                        dataStore.httpCookieStore.getAllCookies { cookies in
                             continuation.resume(returning: cookies)
                         }
                     }
@@ -757,7 +1070,7 @@ final class BrowserModel: ObservableObject, Identifiable {
     // MARK: - Cookie
 
     func fetchCookies() {
-        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] all in
+        dataStore.httpCookieStore.getAllCookies { [weak self] all in
             Task { @MainActor in
                 self?.cookies = all.sorted { ($0.domain, $0.name) < ($1.domain, $1.name) }
             }
@@ -765,7 +1078,7 @@ final class BrowserModel: ObservableObject, Identifiable {
     }
 
     func deleteCookie(_ cookie: HTTPCookie) {
-        WKWebsiteDataStore.default().httpCookieStore.delete(cookie) { [weak self] in
+        dataStore.httpCookieStore.delete(cookie) { [weak self] in
             Task { @MainActor in
                 self?.fetchCookies()
             }
@@ -805,7 +1118,7 @@ final class BrowserModel: ObservableObject, Identifiable {
             labels.append("ストレージ")
         }
         guard !types.isEmpty else { return }
-        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: Date.distantPast) { [weak self] in
+        dataStore.removeData(ofTypes: types, modifiedSince: Date.distantPast) { [weak self] in
             Task { @MainActor in
                 self?.dataMessage = "\(labels.joined(separator: "と"))を削除しました"
                 self?.fetchCookies()

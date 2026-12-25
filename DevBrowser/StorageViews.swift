@@ -44,7 +44,7 @@ struct CookiesToolView: View {
             if filtered.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(onlyCurrentSite
-                         ? "現在のサイトのCookieはありません。「現在のサイトのみ」をOFFにすると全サイト分が見えます。ログイン直後なら「Cookieを更新」を押してください。"
+                         ? "現在のサイトのCookieはありません。「現在のサイトのみ」をOFFにすると、このウィンドウ内の全サイト分が見えます。ログイン直後なら「Cookieを更新」を押してください。"
                          : "Cookieはまだありません。サイトにログインしてから「Cookieを更新」を押してください。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -145,7 +145,7 @@ struct DataToolView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("このブラウザ（全サイト共通）の保存データを削除します。削除すると各サイトからログアウトします。")
+            Text("このウィンドウの保存データだけを削除します。他のウィンドウには影響しません。削除すると、このウィンドウでは各サイトからログアウトします。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
