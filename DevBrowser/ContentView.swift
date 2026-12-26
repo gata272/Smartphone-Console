@@ -5,7 +5,8 @@ struct ContentView: View {
     @StateObject private var tabs = TabsModel()
     /// ツールパネルは初期状態で閉じておき、Web表示範囲を広く取る（開閉は保存される）
     @AppStorage("devbrowser_show_tools") private var showTools = false
-    @State private var toolTab = 0
+    /// 前回使ったツールを覚えておく（開くたびに選び直さない）
+    @AppStorage("devbrowser_tool_tab") private var toolTab = 0
     @AppStorage("devbrowser_tool_height") private var toolHeight: Double = 300
     @State private var dragStartHeight: Double? = nil
     @FocusState private var urlFocused: Bool
@@ -40,25 +41,25 @@ struct ContentView: View {
 
                 // アドレス入力と読み込みの失敗は、直し方と一緒にその場に出す
                 if let message = model.addressMessage ?? model.loadErrorMessage {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: DBSpace.s) {
+                        DBMessage(text: message, kind: .error)
                         if model.loadErrorMessage != nil {
                             Button("再読み込み") {
                                 model.reload()
                             }
                             .font(.caption)
+                            .fontWeight(.semibold)
                             .frame(minHeight: 44)
+                            .buttonStyle(.dbPressable)
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, DBSpace.l)
                 }
 
                 if model.isLoading {
                     ProgressView(value: model.progress)
                         .progressViewStyle(.linear)
+                        .tint(.dbAccent)
                 }
             }
 
@@ -71,21 +72,26 @@ struct ContentView: View {
                 if chromeHidden {
                     // バーを隠している間も、タップ1回で戻せる小さなボタンを残す
                     Button {
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        withAnimation(.dbSpring) {
                             chromeHidden = false
                         }
                         scrollAnchorY = model.scrollY
                     } label: {
                         Label("\(tabs.tabs.count)", systemImage: "chevron.up")
-                            .font(.caption)
+                            .font(.system(.caption, design: .monospaced))
                             .fontWeight(.semibold)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 36)
+                            .padding(.horizontal, DBSpace.m)
+                            .frame(minHeight: 44)
                             .background(.ultraThinMaterial, in: Capsule())
+                            .overlay {
+                                Capsule().strokeBorder(Color.dbHairline.opacity(0.6), lineWidth: 0.5)
+                            }
+                            .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                             .contentShape(Capsule())
                     }
-                    .padding(.trailing, 12)
-                    .padding(.bottom, 12)
+                    .buttonStyle(.dbPressable)
+                    .padding(.trailing, DBSpace.m)
+                    .padding(.bottom, DBSpace.m)
                     .accessibilityLabel("上下のバーを表示する")
                 }
             }
@@ -95,10 +101,12 @@ struct ContentView: View {
             }
 
             if !chromeHidden {
-                Divider()
+                DBHairline()
                 bottomBar
             }
         }
+        .tint(.dbAccent)
+        .background(Color(.systemBackground))
         .onChange(of: model.scrollY) { _, newY in
             updateChromeVisibility(scrollY: newY)
         }
@@ -145,10 +153,12 @@ struct ContentView: View {
                         Button("閉じる") {
                             model.closePopup()
                         }
+                        .fontWeight(.semibold)
                         .frame(minHeight: 44)
+                        .buttonStyle(.dbPressable)
                     }
-                    .padding(.horizontal, 12)
-                    Divider()
+                    .padding(.horizontal, DBSpace.l)
+                    DBHairline()
                     PopupWebView(webView: popup)
                 }
             }
@@ -164,14 +174,14 @@ struct ContentView: View {
         }
         if scrollY < 40 {
             if chromeHidden {
-                withAnimation(.easeOut(duration: 0.2)) { chromeHidden = false }
+                withAnimation(.dbSpring) { chromeHidden = false }
             }
             scrollAnchorY = scrollY
         } else if !chromeHidden, scrollY - scrollAnchorY > 32, scrollY > 90 {
-            withAnimation(.easeOut(duration: 0.2)) { chromeHidden = true }
+            withAnimation(.dbSpring) { chromeHidden = true }
             scrollAnchorY = scrollY
         } else if chromeHidden, scrollAnchorY - scrollY > 32 {
-            withAnimation(.easeOut(duration: 0.2)) { chromeHidden = false }
+            withAnimation(.dbSpring) { chromeHidden = false }
             scrollAnchorY = scrollY
         } else if abs(scrollY - scrollAnchorY) > 32 {
             scrollAnchorY = scrollY
@@ -181,11 +191,11 @@ struct ContentView: View {
     // MARK: - 上部（URLバー）
 
     private var topBar: some View {
-        HStack(spacing: 2) {
-            HStack(spacing: 6) {
+        HStack(spacing: DBSpace.xs) {
+            HStack(spacing: DBSpace.s) {
                 Image(systemName: model.urlText.hasPrefix("https") ? "lock.fill" : "globe")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(model.urlText.hasPrefix("https") ? Color.dbAccent : Color.secondary)
                     .accessibilityHidden(true)
                 TextField("URLまたは検索語（例: example.com）", text: Binding(
                     get: { model.urlText },
@@ -206,41 +216,37 @@ struct ContentView: View {
                         model.urlText = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 36, height: 36)
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
+                    .buttonStyle(.dbPressable)
                     .accessibilityLabel("アドレスを消去")
                 }
             }
-            .padding(.leading, 10)
-            .padding(.trailing, urlFocused && !model.urlText.isEmpty ? 0 : 10)
-            .frame(minHeight: 40)
-            .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .padding(.leading, DBSpace.m)
+            .padding(.trailing, urlFocused && !model.urlText.isEmpty ? 0 : DBSpace.m)
+            .frame(minHeight: 44)
+            .dbCard(radius: DBRadius.m)
+            .overlay {
+                RoundedRectangle(cornerRadius: DBRadius.m, style: .continuous)
+                    .strokeBorder(urlFocused ? Color.dbAccent : Color.clear, lineWidth: 1.5)
+            }
+            .animation(.dbSpring, value: urlFocused)
 
             if model.isLoading {
-                Button {
+                DBIconButton(icon: "xmark", label: "読み込みを中止") {
                     model.stop()
-                } label: {
-                    Image(systemName: "xmark")
-                        .frame(width: 40, height: 40)
-                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel("読み込みを中止")
             } else {
-                Button {
+                DBIconButton(icon: "arrow.clockwise", label: "ページを再読み込み") {
                     model.reload()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .frame(width: 40, height: 40)
-                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel("ページを再読み込み")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
+        .padding(.horizontal, DBSpace.s)
+        .padding(.top, DBSpace.xs)
+        .padding(.bottom, DBSpace.xs)
     }
 
     // MARK: - タブバー（左端にウィンドウ切替）
@@ -254,6 +260,7 @@ struct ContentView: View {
                         HStack(spacing: 2) {
                             Text(tab.tabTitle)
                                 .font(.caption)
+                                .fontWeight(tab.id == tabs.activeTabID ? .semibold : .regular)
                                 .lineLimit(1)
                                 .frame(maxWidth: 110, alignment: .leading)
                             Button {
@@ -261,18 +268,35 @@ struct ContentView: View {
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.caption2)
-                                    .frame(width: 24, height: 30)
+                                    .foregroundStyle(.tertiary)
+                                    .frame(width: 32, height: 36)
                                     .contentShape(Rectangle())
                             }
                             .accessibilityLabel("タブを閉じる")
                         }
-                        .padding(.leading, 9)
-                        .padding(.trailing, 2)
-                        .frame(height: 30)
-                        .background(tab.id == tabs.activeTabID
-                                    ? Color.accentColor.opacity(0.18)
-                                    : Color(.secondarySystemBackground))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .padding(.leading, DBSpace.m)
+                        .padding(.trailing, DBSpace.xs)
+                        .frame(height: 36)
+                        .foregroundStyle(tab.id == tabs.activeTabID ? Color.primary : Color.secondary)
+                        .background {
+                            if tab.id == tabs.activeTabID {
+                                RoundedRectangle(cornerRadius: DBRadius.s, style: .continuous)
+                                    .fill(Color.dbSurface)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: DBRadius.s, style: .continuous)
+                                            .strokeBorder(Color.dbHairline.opacity(0.55), lineWidth: 0.5)
+                                    }
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if tab.id == tabs.activeTabID {
+                                Capsule()
+                                    .fill(Color.dbAccent)
+                                    .frame(height: 2)
+                                    .padding(.horizontal, DBSpace.m)
+                            }
+                        }
+                        .contentShape(Rectangle())
                         .onTapGesture {
                             tabs.activate(tab)
                         }
@@ -281,16 +305,19 @@ struct ContentView: View {
                         tabs.addTab()
                     } label: {
                         Image(systemName: "plus")
-                            .frame(width: 34, height: 34)
+                            .font(.subheadline)
+                            .frame(width: 44, height: 36)
                             .contentShape(Rectangle())
                     }
+                    .buttonStyle(.dbPressable)
                     .accessibilityLabel("新しいタブを開く")
                 }
                 .padding(.vertical, 2)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.bottom, 2)
+        .padding(.horizontal, DBSpace.s)
+        .padding(.bottom, DBSpace.xs)
+        .animation(.dbSpring, value: tabs.activeTabID)
     }
 
     /// ウィンドウの切替・追加・名前変更・削除。
@@ -344,10 +371,9 @@ struct ContentView: View {
                 Image(systemName: "chevron.down")
                     .font(.caption2)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 30)
-            .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, DBSpace.s)
+            .frame(height: 36)
+            .dbCard(radius: DBRadius.s)
             .contentShape(Rectangle())
         }
         .accessibilityLabel("ウィンドウを切り替える（現在: \(tabs.activeWindow.name)）")
@@ -373,7 +399,7 @@ struct ContentView: View {
                         .onEnded { _ in dragStartHeight = nil }
                 )
                 .accessibilityLabel("ツールパネルの高さ")
-            Divider()
+            DBHairline()
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
                     Picker("ツール", selection: $toolTab) {
@@ -383,21 +409,14 @@ struct ContentView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(minHeight: 44)
-                    Button {
-                        withAnimation(.easeOut(duration: 0.2)) {
+                    DBIconButton(icon: "xmark.circle.fill", label: "ツールパネルを閉じる") {
+                        withAnimation(.dbSpring) {
                             showTools = false
                         }
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("ツールパネルを閉じる")
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
+                .padding(.horizontal, DBSpace.s)
+                .padding(.vertical, DBSpace.xs)
 
                 Group {
                     switch toolTab {
@@ -424,26 +443,29 @@ struct ContentView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 0) {
-            bottomButton(icon: "chevron.backward", label: "前のページへ戻る",
+            DBIconButton(icon: "chevron.backward", label: "前のページへ戻る",
                          disabled: !model.canGoBack) {
                 model.goBack()
             }
-            bottomButton(icon: "chevron.forward", label: "次のページへ進む",
+            DBIconButton(icon: "chevron.forward", label: "次のページへ進む",
                          disabled: !model.canGoForward) {
                 model.goForward()
             }
-            bottomButton(icon: "house", label: "スタートページへ戻る") {
+            DBIconButton(icon: model.showingStartPage ? "house.fill" : "house",
+                         label: "スタートページへ戻る",
+                         isActive: model.showingStartPage) {
                 model.goHome()
             }
-            bottomButton(icon: "plus.square.on.square", label: "新しいタブを開く") {
+            DBIconButton(icon: "plus.square.on.square", label: "新しいタブを開く") {
                 tabs.addTab()
             }
 
             Spacer()
 
-            bottomButton(icon: showTools ? "wrench.and.screwdriver.fill" : "wrench.and.screwdriver",
-                         label: showTools ? "ツールパネルを閉じる" : "ツールパネルを開く") {
-                withAnimation(.easeOut(duration: 0.2)) {
+            DBIconButton(icon: showTools ? "wrench.and.screwdriver.fill" : "wrench.and.screwdriver",
+                         label: showTools ? "ツールパネルを閉じる" : "ツールパネルを開く",
+                         isActive: showTools) {
+                withAnimation(.dbSpring) {
                     showTools.toggle()
                 }
             }
@@ -470,7 +492,7 @@ struct ContentView: View {
                     Label("新しいウィンドウ", systemImage: "plus.rectangle.on.rectangle")
                 }
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) {
+                    withAnimation(.dbSpring) {
                         chromeHidden = true
                     }
                     scrollAnchorY = model.scrollY
@@ -486,19 +508,23 @@ struct ContentView: View {
             }
             .accessibilityLabel("その他の操作（現在: \(userAgentLabel)、注入\(tabs.settings.injectionEnabled ? "ON" : "OFF")）")
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, DBSpace.xs)
+        // 下部バーの余白を左右に払うと隣のタブへ（タブバーを開かずに切り替える）
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 40)
+                .onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
+                    switchTab(offset: value.translation.width < 0 ? 1 : -1)
+                }
+        )
     }
 
-    private func bottomButton(icon: String, label: String, disabled: Bool = false,
-                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.title3)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .disabled(disabled)
-        .accessibilityLabel(label)
+    /// 隣のタブへ切り替える（端では何もしない）
+    private func switchTab(offset: Int) {
+        guard let index = tabs.tabs.firstIndex(where: { $0.id == tabs.activeTabID }) else { return }
+        let next = index + offset
+        guard tabs.tabs.indices.contains(next) else { return }
+        tabs.activate(tabs.tabs[next])
     }
 }
 
@@ -517,43 +543,58 @@ struct StartPageView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
-                VStack(spacing: 6) {
-                    Image(systemName: "wrench.and.screwdriver")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
+            VStack(spacing: DBSpace.xl) {
+                VStack(spacing: DBSpace.m) {
+                    // 署名：コンソールのプロンプト記号
+                    HStack(alignment: .firstTextBaseline, spacing: DBSpace.xs) {
+                        Text(">")
+                            .font(.system(.largeTitle, design: .monospaced))
+                            .fontWeight(.bold)
+                            .foregroundStyle(Color.dbAccent)
+                        Rectangle()
+                            .fill(Color.dbAccent)
+                            .frame(width: 18, height: 3)
+                            .offset(y: -2)
+                    }
+                    .accessibilityHidden(true)
                     Text("Devブラウザ")
                         .font(.title2)
                         .fontWeight(.semibold)
-                    Text("URLバーにURLか検索語を入力するか、\n下のショートカットから開いてください")
+                    Text("URLか検索語を入力するか、ショートカットから開く")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
-                .padding(.top, 36)
+                .padding(.top, 48)
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
+                          spacing: DBSpace.m) {
                     ForEach(shortcuts, id: \.name) { shortcut in
                         Button {
                             model.loadURL(shortcut.url)
                         } label: {
-                            VStack(spacing: 8) {
+                            VStack(spacing: DBSpace.s) {
                                 Image(systemName: shortcut.icon)
                                     .font(.title2)
+                                    .fontWeight(.light)
+                                    .foregroundStyle(Color.dbAccent)
                                 Text(shortcut.name)
                                     .font(.caption)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(.primary)
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(Color(.secondarySystemBackground))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .frame(maxWidth: .infinity, minHeight: 84)
+                            .dbCard(radius: DBRadius.l)
+                            .contentShape(RoundedRectangle(cornerRadius: DBRadius.l, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.dbPressable)
                     }
                 }
-                .padding(.horizontal, 16)
             }
+            .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
+            .padding(.horizontal, DBSpace.l)
+            .padding(.bottom, DBSpace.xl)
         }
         .background(Color(.systemBackground))
     }

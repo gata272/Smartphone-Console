@@ -5,7 +5,8 @@ import WebKit
 
 struct CookiesToolView: View {
     @ObservedObject var model: BrowserModel
-    @State private var onlyCurrentSite = true
+    /// 前回の表示範囲を覚えておく
+    @AppStorage("devbrowser_cookie_current_site_only") private var onlyCurrentSite = true
     @State private var copiedMessage: String?
 
     private var filtered: [HTTPCookie] {
@@ -21,62 +22,45 @@ struct CookiesToolView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: DBSpace.s) {
                 Toggle("現在のサイトのみ", isOn: $onlyCurrentSite)
                     .font(.caption)
                     .toggleStyle(.switch)
+                    .tint(.dbAccent)
                     .fixedSize()
                     .frame(minHeight: 44)
-                Spacer()
+                Spacer(minLength: 0)
                 Text("\(filtered.count)件")
-                    .font(.caption)
+                    .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                Button("Cookieを更新") {
+                DBIconButton(icon: "arrow.clockwise", label: "Cookieを更新") {
                     model.fetchCookies()
                 }
-                .font(.caption)
-                .frame(minHeight: 44)
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
+            .padding(.horizontal, DBSpace.m)
+            .padding(.bottom, DBSpace.xs)
 
             if filtered.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(onlyCurrentSite
-                         ? "現在のサイトのCookieはありません。「現在のサイトのみ」をOFFにすると、このウィンドウ内の全サイト分が見えます。ログイン直後なら「Cookieを更新」を押してください。"
-                         : "Cookieはまだありません。サイトにログインしてから「Cookieを更新」を押してください。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(10)
+                DBEmptyState(icon: "key",
+                             message: onlyCurrentSite
+                                ? "現在のサイトのCookieはありません。「現在のサイトのみ」をOFFにすると、このウィンドウ内の全サイト分が見えます。ログイン直後なら更新ボタンを押してください。"
+                                : "Cookieはまだありません。サイトにログインしてから更新ボタンを押してください。")
             } else {
             List {
                 ForEach(filtered, id: \.self) { cookie in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
+                    VStack(alignment: .leading, spacing: DBSpace.xs) {
+                        HStack(spacing: DBSpace.s) {
                             Text(cookie.name)
                                 .font(.system(.caption, design: .monospaced))
                                 .fontWeight(.semibold)
+                                .lineLimit(1)
                             if cookie.isHTTPOnly {
-                                Text("HttpOnly")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(Color(.secondarySystemBackground))
-                                    .clipShape(Capsule())
+                                DBChip(text: "HttpOnly", monospaced: true)
                             }
                             if cookie.isSecure {
-                                Text("Secure")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1)
-                                    .background(Color(.secondarySystemBackground))
-                                    .clipShape(Capsule())
+                                DBChip(text: "Secure", monospaced: true)
                             }
-                            Spacer()
+                            Spacer(minLength: 0)
                             Button {
                                 UIPasteboard.general.string = cookie.value
                                 copiedMessage = "\(cookie.name) の値をコピーしました"
@@ -86,19 +70,30 @@ struct CookiesToolView: View {
                                     .frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.dbPressable)
                             .accessibilityLabel("\(cookie.name)の値をコピー")
                         }
                         Text(cookie.value)
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
+                            .truncationMode(.middle)
                             .textSelection(.enabled)
                         Text(cookie.domain + cookie.path)
-                            .font(.caption2)
+                            .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, DBSpace.xs)
+                    .contentShape(Rectangle())
+                    // 行そのものをタップしても値をコピーできる
+                    .onTapGesture {
+                        UIPasteboard.general.string = cookie.value
+                        copiedMessage = "\(cookie.name) の値をコピーしました"
+                    }
+                    .listRowInsets(EdgeInsets(top: 4, leading: DBSpace.m, bottom: 4, trailing: DBSpace.m))
+                    .listRowSeparatorTint(Color.dbHairline.opacity(0.55))
                 }
                 .onDelete { offsets in
                     for index in offsets {
@@ -109,26 +104,33 @@ struct CookiesToolView: View {
             .listStyle(.plain)
             }
 
-            HStack {
+            DBHairline()
+            HStack(spacing: DBSpace.s) {
                 Button {
                     UIPasteboard.general.string = model.cookieHeader(forHost: model.currentHost)
                     copiedMessage = "現在のサイトのCookieヘッダーをコピーしました"
                 } label: {
                     Label("現在のサイト分をまとめてコピー", systemImage: "doc.on.doc")
                         .font(.caption)
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, DBSpace.m)
                         .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .dbCard(radius: DBRadius.m)
+                        .contentShape(RoundedRectangle(cornerRadius: DBRadius.m, style: .continuous))
                 }
+                .buttonStyle(.dbPressable)
                 .disabled(model.currentHost.isEmpty)
-                Spacer()
+                .opacity(model.currentHost.isEmpty ? 0.4 : 1)
+                Spacer(minLength: 0)
                 if let copiedMessage {
-                    Label(copiedMessage, systemImage: "checkmark")
+                    Label(copiedMessage, systemImage: "checkmark.circle.fill")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.green)
+                        .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, DBSpace.m)
+            .padding(.vertical, DBSpace.s)
         }
         .onAppear {
             model.fetchCookies()
@@ -144,25 +146,34 @@ struct DataToolView: View {
     @State private var pendingLabel = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("このウィンドウの保存データだけを削除します。他のウィンドウには影響しません。削除すると、このウィンドウでは各サイトからログアウトします。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: DBSpace.l) {
+                DBMessage(text: "このウィンドウの保存データだけを削除します。他のウィンドウには影響しません。削除すると、このウィンドウでは各サイトからログアウトします。",
+                          kind: .info)
 
-            dataButton(label: "キャッシュを削除", kinds: ["cache"])
-            dataButton(label: "Cookieをすべて削除", kinds: ["cookies"])
-            dataButton(label: "ローカルストレージ等を削除", kinds: ["storage"])
-            dataButton(label: "すべてのデータを削除", kinds: ["cache", "cookies", "storage"], destructive: true)
+                VStack(spacing: 0) {
+                    dataButton(label: "キャッシュを削除", icon: "archivebox", kinds: ["cache"])
+                    DBHairline(leadingInset: 52)
+                    dataButton(label: "Cookieをすべて削除", icon: "key", kinds: ["cookies"])
+                    DBHairline(leadingInset: 52)
+                    dataButton(label: "ローカルストレージ等を削除", icon: "internaldrive", kinds: ["storage"])
+                }
+                .dbCard(radius: DBRadius.l)
 
-            if let message = model.dataMessage {
-                Label(message, systemImage: "checkmark")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 0) {
+                    dataButton(label: "すべてのデータを削除", icon: "trash",
+                               kinds: ["cache", "cookies", "storage"], destructive: true)
+                }
+                .dbCard(radius: DBRadius.l)
+
+                if let message = model.dataMessage {
+                    DBMessage(text: message, kind: .success)
+                }
             }
-            Spacer()
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(DBSpace.l)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
         .confirmationDialog(
             "\(pendingLabel)しますか？",
             isPresented: Binding(
@@ -186,17 +197,32 @@ struct DataToolView: View {
         }
     }
 
-    private func dataButton(label: String, kinds: Set<String>, destructive: Bool = false) -> some View {
+    private func dataButton(label: String, icon: String, kinds: Set<String>,
+                            destructive: Bool = false) -> some View {
         Button {
             pendingLabel = label
             pendingKinds = kinds
         } label: {
-            Text(label)
-                .font(.subheadline)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: DBSpace.m) {
+                Image(systemName: icon)
+                    .font(.body)
+                    .foregroundStyle(destructive ? Color.red : Color.dbAccent)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text(label)
+                    .font(.subheadline)
+                    .foregroundStyle(destructive ? Color.red : Color.primary)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, DBSpace.l)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
-        .tint(destructive ? .red : .accentColor)
+        .buttonStyle(.dbPressable)
     }
 }
