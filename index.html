@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Devブラウザ</title>
+<style>
+:root{
+  --accent:#007aff; --bg:#f2f2f7; --card:#fff; --text:#000; --sub:#6c6c70;
+  --line:rgba(60,60,67,.18); --field:rgba(118,118,128,.12); --danger:#ff3b30;
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#000; --card:#1c1c1e; --text:#fff; --sub:#98989f;
+    --line:rgba(84,84,88,.4); --field:rgba(118,118,128,.24); }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{font-family:-apple-system,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--text);
+  display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;padding:0}
+input,textarea,select{font:inherit;color:var(--text)}
+a{color:var(--accent);text-decoration:none}
+.mono{font-family:ui-monospace,Menlo,monospace}
+
+/* 上部バー */
+#topbar{display:flex;align-items:center;gap:6px;padding:8px 10px;
+  padding-top:calc(8px + env(safe-area-inset-top));background:var(--card);
+  border-bottom:1px solid var(--line)}
+#topbar .icon{width:40px;height:40px;font-size:18px;border-radius:10px;flex:none}
+#topbar .icon:active{background:var(--field)}
+#topbar .icon:disabled{opacity:.3}
+#urlwrap{flex:1;display:flex;align-items:center;background:var(--field);
+  border-radius:12px;padding:0 6px 0 12px;min-width:0}
+#url{flex:1;border:none;background:none;outline:none;height:40px;font-size:15px;min-width:0}
+#go{color:var(--accent);font-weight:600;padding:8px 10px;flex:none}
+
+/* タブバー */
+#tabbar{display:flex;gap:6px;padding:6px 10px;overflow-x:auto;background:var(--card);
+  border-bottom:1px solid var(--line);scrollbar-width:none}
+#tabbar::-webkit-scrollbar{display:none}
+.tab{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:10px;
+  background:var(--field);font-size:13px;white-space:nowrap;max-width:180px;flex:none}
+.tab.active{background:var(--accent);color:#fff}
+.tab .t{overflow:hidden;text-overflow:ellipsis}
+.tab .x{opacity:.7;font-size:12px;padding:2px}
+#newtab{flex:none;width:34px;border-radius:10px;background:var(--field);font-size:17px;color:var(--accent)}
+
+/* 本体 */
+#main{flex:1;position:relative;min-height:0}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:none;background:#fff}
+#start{position:absolute;inset:0;overflow-y:auto;padding:28px 18px;background:var(--bg)}
+#start h1{font-size:24px;margin:8px 0 4px}
+#start .sub{color:var(--sub);font-size:13px;margin-bottom:22px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;max-width:520px}
+.shortcut{background:var(--card);border-radius:16px;padding:18px 6px 14px;text-align:center;
+  font-size:13px;font-weight:600;border:1px solid var(--line)}
+.shortcut .glyph{font-size:26px;display:block;margin-bottom:8px;color:var(--accent)}
+.shortcut:active{opacity:.6}
+#blocked{position:absolute;left:12px;right:12px;bottom:12px;background:var(--card);
+  border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:13px;
+  display:none;align-items:center;gap:10px;box-shadow:0 6px 24px rgba(0,0,0,.15)}
+#blocked.show{display:flex}
+#blocked span{flex:1;color:var(--sub)}
+#blocked a{font-weight:600;white-space:nowrap}
+
+/* 下部バー */
+#bottombar{display:flex;background:var(--card);border-top:1px solid var(--line);
+  padding-bottom:env(safe-area-inset-bottom)}
+#bottombar button{flex:1;padding:9px 0 7px;font-size:11px;color:var(--sub)}
+#bottombar button .g{display:block;font-size:20px;margin-bottom:2px}
+#bottombar button.active{color:var(--accent)}
+
+/* シート */
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;z-index:10}
+.sheet.show{display:block}
+.panel{position:absolute;left:0;right:0;bottom:0;top:8%;background:var(--bg);
+  border-radius:20px 20px 0 0;display:flex;flex-direction:column;overflow:hidden}
+.panel header{display:flex;align-items:center;padding:14px 16px 8px}
+.panel header h2{font-size:17px;margin:0;flex:1}
+.panel header button{color:var(--accent);font-weight:600;padding:6px}
+.panel .body{flex:1;overflow-y:auto;padding:0 16px calc(16px + env(safe-area-inset-bottom))}
+.search{width:100%;border:none;background:var(--field);border-radius:12px;
+  padding:11px 14px;font-size:15px;outline:none;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);
+  border-radius:12px;padding:12px 14px;margin-bottom:8px;width:100%;text-align:left}
+.row .main{flex:1;min-width:0}
+.row .title{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .url{font-size:12px;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .del{color:var(--danger);font-size:13px;padding:6px;flex:none}
+.empty{color:var(--sub);text-align:center;padding:36px 0;font-size:14px}
+.seg{display:flex;background:var(--field);border-radius:12px;padding:3px;margin-bottom:12px}
+.seg button{flex:1;padding:8px 2px;border-radius:9px;font-size:13px;font-weight:600;color:var(--sub)}
+.seg button.active{background:var(--card);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.12)}
+textarea.code{width:100%;min-height:150px;border:1px solid var(--line);border-radius:12px;
+  background:var(--card);padding:12px;font-family:ui-monospace,Menlo,monospace;
+  font-size:13px;resize:vertical;outline:none}
+.btn{display:inline-block;background:var(--accent);color:#fff;font-weight:600;
+  border-radius:12px;padding:12px 18px;font-size:15px;margin:10px 8px 10px 0}
+.btn.sub{background:var(--field);color:var(--accent)}
+.btn:active{opacity:.7}
+.err{color:var(--danger);font-size:13px;margin:8px 0;white-space:pre-wrap;word-break:break-all}
+.note{color:var(--sub);font-size:12px;margin:8px 0}
+pre.out{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;
+  font-family:ui-monospace,Menlo,monospace;font-size:12px;overflow:auto;max-height:46dvh;
+  white-space:pre-wrap;word-break:break-all;margin:10px 0}
+.media-row{display:flex;align-items:center;gap:10px;background:var(--card);
+  border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.media-row img{width:52px;height:52px;object-fit:cover;border-radius:8px;background:var(--field);flex:none}
+.media-row .kind{font-size:11px;font-weight:700;color:var(--accent);flex:none}
+.media-row .u{flex:1;font-size:12px;word-break:break-all;min-width:0}
+.media-row a{font-size:13px;font-weight:600;flex:none;padding:6px}
+label.f{display:block;font-size:13px;font-weight:600;margin:14px 0 6px}
+</style>
+</head>
+<body>
+
+<div id="topbar">
+  <button class="icon" id="back" aria-label="戻る">‹</button>
+  <button class="icon" id="fwd" aria-label="進む">›</button>
+  <div id="urlwrap">
+    <input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off"
+      spellcheck="false" placeholder="URLまたは検索">
+    <button id="go">開く</button>
+  </div>
+  <button class="icon" id="reload" aria-label="再読み込み">⟳</button>
+</div>
+
+<div id="tabbar"></div>
+
+<div id="main">
+  <div id="start">
+    <h1>Devブラウザ</h1>
+    <div class="sub">URLを入力するか、下から開いてください</div>
+    <div class="grid" id="shortcuts"></div>
+  </div>
+  <iframe id="frame" title="ページ" hidden
+    sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"></iframe>
+  <div id="blocked">
+    <span>表示されない場合は、サイト側が埋め込みを禁止しています。</span>
+    <a id="openExternal" target="_blank" rel="noopener">新しいタブで開く</a>
+  </div>
+</div>
+
+<nav id="bottombar">
+  <button id="navHome"><span class="g">⌂</span>ホーム</button>
+  <button id="navHistory"><span class="g">◷</span>履歴</button>
+  <button id="navTools"><span class="g">⚒</span>ツール</button>
+  <button id="navExternal"><span class="g">↗</span>外部で開く</button>
+</nav>
+
+<!-- 履歴 -->
+<div class="sheet" id="historySheet">
+  <div class="panel">
+    <header><h2>履歴</h2><button id="historyClear">すべて消去</button>
+      <button data-close>閉じる</button></header>
+    <div class="body">
+      <input class="search" id="historySearch" type="search" placeholder="履歴を検索">
+      <div id="historyList"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ツール -->
+<div class="sheet" id="toolsSheet">
+  <div class="panel">
+    <header><h2>ツール</h2><button data-close>閉じる</button></header>
+    <div class="body">
+      <div class="seg" id="toolSeg">
+        <button data-tool="source" class="active">ソース</button>
+        <button data-tool="media">メディア</button>
+        <button data-tool="json">JSON</button>
+        <button data-tool="url">URL</button>
+        <button data-tool="b64">Base64</button>
+      </div>
+
+      <section data-pane="source">
+        <label class="f">対象URL</label>
+        <input class="search mono" id="srcUrl" type="url" inputmode="url"
+          autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://">
+        <button class="btn" id="srcFetch">HTMLを取得</button>
+        <button class="btn sub" id="srcCopy" hidden>コピー</button>
+        <div class="err" id="srcErr"></div>
+        <div class="note" id="srcMeta"></div>
+        <pre class="out" id="srcOut" hidden></pre>
+      </section>
+
+      <section data-pane="media" hidden>
+        <div class="note">「ソース」で取得したHTMLから、画像・音声・動画のURLを抜き出します。</div>
+        <button class="btn" id="mediaExtract">抽出する</button>
+        <div class="note" id="mediaMeta"></div>
+        <div id="mediaList"></div>
+      </section>
+
+      <section data-pane="json" hidden>
+        <label class="f">JSON</label>
+        <textarea class="code" id="jsonIn" placeholder='{"key": "value"}' spellcheck="false"></textarea>
+        <button class="btn" id="jsonFormat">整形</button>
+        <button class="btn sub" id="jsonMinify">圧縮</button>
+        <button class="btn sub" id="jsonCopy">コピー</button>
+        <div class="err" id="jsonErr"></div>
+        <pre class="out" id="jsonOut" hidden></pre>
+      </section>
+
+      <section data-pane="url" hidden>
+        <label class="f">テキスト / URL</label>
+        <textarea class="code" id="urlIn" spellcheck="false"></textarea>
+        <button class="btn" id="urlEnc">エンコード</button>
+        <button class="btn sub" id="urlDec">デコード</button>
+        <button class="btn sub" id="urlCopy">コピー</button>
+        <div class="err" id="urlErr"></div>
+        <pre class="out" id="urlOut" hidden></pre>
+      </section>
+
+      <section data-pane="b64" hidden>
+        <label class="f">テキスト / Base64</label>
+        <textarea class="code" id="b64In" spellcheck="false"></textarea>
+        <button class="btn" id="b64Enc">エンコード</button>
+        <button class="btn sub" id="b64Dec">デコード</button>
+        <button class="btn sub" id="b64Copy">コピー</button>
+        <div class="err" id="b64Err"></div>
+        <pre class="out" id="b64Out" hidden></pre>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+};
+
+const SHORTCUTS = [
+  ["𝕏","X","https://x.com/"], ["G","Google","https://www.google.com/"],
+  ["⌥","GitHub","https://github.com/"], ["▶","YouTube","https://www.youtube.com/"],
+  ["W","Wikipedia","https://ja.wikipedia.org/"], ["✦","ChatGPT","https://chatgpt.com/"]
+];
+
+/* ---- タブ ---- */
+let tabs = store.get("devbrowser.tabs", []);
+let activeId = store.get("devbrowser.active", null);
+if (!Array.isArray(tabs) || !tabs.length) tabs = [{id: Date.now(), url: ""}];
+if (!tabs.some(t => t.id === activeId)) activeId = tabs[0].id;
+const activeTab = () => tabs.find(t => t.id === activeId);
+function saveTabs(){ store.set("devbrowser.tabs", tabs); store.set("devbrowser.active", activeId); }
+
+function normalize(raw){
+  const s = raw.trim();
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^[^\s]+\.[^\s]{2,}(\/\S*)?$/.test(s) && !s.includes(" ")) return "https://" + s;
+  return "https://www.google.com/search?q=" + encodeURIComponent(s);
+}
+function hostOf(u){ try{ return new URL(u).hostname; }catch(e){ return u; } }
+
+function renderTabs(){
+  const bar = $("tabbar"); bar.innerHTML = "";
+  for (const t of tabs){
+    const el = document.createElement("button");
+    el.className = "tab" + (t.id === activeId ? " active" : "");
+    const label = document.createElement("span");
+    label.className = "t";
+    label.textContent = t.url ? hostOf(t.url) : "スタート";
+    el.appendChild(label);
+    const x = document.createElement("span");
+    x.className = "x"; x.textContent = "✕"; x.setAttribute("aria-label","タブを閉じる");
+    x.onclick = ev => { ev.stopPropagation(); closeTab(t.id); };
+    el.appendChild(x);
+    el.onclick = () => { activeId = t.id; saveTabs(); show(); };
+    bar.appendChild(el);
+  }
+  const add = document.createElement("button");
+  add.id = "newtab"; add.textContent = "+"; add.setAttribute("aria-label","新規タブ");
+  add.onclick = () => {
+    const t = {id: Date.now(), url: ""};
+    tabs.push(t); activeId = t.id; saveTabs(); show();
+    $("url").focus();
+  };
+  bar.appendChild(add);
+}
+function closeTab(id){
+  const i = tabs.findIndex(t => t.id === id);
+  tabs.splice(i, 1);
+  if (!tabs.length) tabs = [{id: Date.now(), url: ""}];
+  if (activeId === id) activeId = tabs[Math.max(0, i - 1)].id;
+  saveTabs(); show();
+}
+
+/* ---- 履歴 ---- */
+let history = store.get("devbrowser.history", []);
+function addHistory(url){
+  history = history.filter(h => h.url !== url);
+  history.unshift({url, at: Date.now()});
+  history = history.slice(0, 200);
+  store.set("devbrowser.history", history);
+}
+
+/* ---- 表示 ---- */
+function show(){
+  renderTabs();
+  const t = activeTab();
+  $("url").value = t.url;
+  const frame = $("frame"), start = $("start"), blocked = $("blocked");
+  if (t.url){
+    start.hidden = true; frame.hidden = false;
+    if (frame.dataset.url !== t.url){ frame.dataset.url = t.url; frame.src = t.url; }
+    $("openExternal").href = t.url;
+    blocked.classList.add("show");
+  } else {
+    frame.hidden = true; frame.removeAttribute("src"); delete frame.dataset.url;
+    start.hidden = false; blocked.classList.remove("show");
+  }
+}
+function navigate(raw){
+  const url = normalize(raw);
+  if (!url) return;
+  activeTab().url = url;
+  saveTabs(); addHistory(url); show();
+  $("url").blur();
+}
+$("go").onclick = () => navigate($("url").value);
+$("url").addEventListener("keydown", e => { if (e.key === "Enter") navigate($("url").value); });
+$("url").addEventListener("focus", e => e.target.select());
+$("reload").onclick = () => { const f = $("frame"); if (!f.hidden) f.src = f.dataset.url; };
+$("back").onclick = () => { try{ $("frame").contentWindow.history.back(); }catch(e){} };
+$("fwd").onclick = () => { try{ $("frame").contentWindow.history.forward(); }catch(e){} };
+$("navHome").onclick = () => { activeTab().url = ""; saveTabs(); show(); };
+$("navExternal").onclick = () => {
+  const u = activeTab().url;
+  if (u) window.open(u, "_blank", "noopener");
+};
+
+/* ショートカット */
+for (const [glyph, name, url] of SHORTCUTS){
+  const b = document.createElement("button");
+  b.className = "shortcut";
+  b.innerHTML = '<span class="glyph"></span>';
+  b.firstChild.textContent = glyph;
+  b.appendChild(document.createTextNode(name));
+  b.onclick = () => navigate(url);
+  $("shortcuts").appendChild(b);
+}
+
+/* ---- シート ---- */
+function openSheet(id){ $(id).classList.add("show"); }
+document.querySelectorAll("[data-close]").forEach(b =>
+  b.onclick = () => b.closest(".sheet").classList.remove("show"));
+document.querySelectorAll(".sheet").forEach(s =>
+  s.addEventListener("click", e => { if (e.target === s) s.classList.remove("show"); }));
+
+/* 履歴シート */
+function renderHistory(){
+  const q = $("historySearch").value.trim().toLowerCase();
+  const list = $("historyList"); list.innerHTML = "";
+  const items = history.filter(h => !q || h.url.toLowerCase().includes(q));
+  if (!items.length){
+    list.innerHTML = '<div class="empty">' + (q ? "見つかりませんでした" : "履歴はまだありません") + "</div>";
+    return;
+  }
+  for (const h of items){
+    const row = document.createElement("div"); row.className = "row";
+    const main = document.createElement("button"); main.className = "main";
+    main.style.textAlign = "left";
+    const d = new Date(h.at);
+    main.innerHTML = '<div class="title"></div><div class="url"></div>';
+    main.children[0].textContent = hostOf(h.url);
+    main.children[1].textContent = h.url + "  ·  " +
+      d.toLocaleDateString("ja-JP") + " " +
+      d.toLocaleTimeString("ja-JP", {hour:"2-digit", minute:"2-digit"});
+    main.onclick = () => { $("historySheet").classList.remove("show"); navigate(h.url); };
+    const del = document.createElement("button");
+    del.className = "del"; del.textContent = "削除";
+    del.onclick = () => {
+      history = history.filter(x => x.url !== h.url);
+      store.set("devbrowser.history", history); renderHistory();
+    };
+    row.append(main, del); list.appendChild(row);
+  }
+}
+$("navHistory").onclick = () => { renderHistory(); openSheet("historySheet"); };
+$("historySearch").addEventListener("input", renderHistory);
+$("historyClear").onclick = () => {
+  history = []; store.set("devbrowser.history", history); renderHistory();
+};
+
+/* ---- ツール ---- */
+$("navTools").onclick = () => {
+  if (!$("srcUrl").value) $("srcUrl").value = activeTab().url;
+  openSheet("toolsSheet");
+};
+$("toolSeg").addEventListener("click", e => {
+  const btn = e.target.closest("[data-tool]"); if (!btn) return;
+  document.querySelectorAll("#toolSeg button").forEach(b =>
+    b.classList.toggle("active", b === btn));
+  document.querySelectorAll("[data-pane]").forEach(p =>
+    p.hidden = p.dataset.pane !== btn.dataset.tool);
+});
+
+async function copyText(text, btn){
+  try{ await navigator.clipboard.writeText(text); }
+  catch(e){
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta);
+    ta.select(); document.execCommand("copy"); ta.remove();
+  }
+  const old = btn.textContent; btn.textContent = "コピー済み";
+  setTimeout(() => btn.textContent = old, 1200);
+}
+
+/* ソース取得 */
+let fetchedHTML = "", fetchedURL = "";
+$("srcFetch").onclick = async () => {
+  const url = normalize($("srcUrl").value);
+  const err = $("srcErr"), out = $("srcOut"), meta = $("srcMeta");
+  err.textContent = ""; out.hidden = true; $("srcCopy").hidden = true;
+  if (!url){ err.textContent = "URLを入力してください。"; return; }
+  $("srcUrl").value = url;
+  meta.textContent = "取得中…";
+  try{
+    const res = await fetch(url, {credentials: "omit"});
+    const text = await res.text();
+    fetchedHTML = text; fetchedURL = url;
+    meta.textContent = "HTTP " + res.status + " · " +
+      new Blob([text]).size.toLocaleString() + " bytes · " +
+      (res.headers.get("content-type") || "");
+    out.textContent = text.length > 200000
+      ? text.slice(0, 200000) + "\n…（表示は先頭200,000文字まで）" : text;
+    out.hidden = false; $("srcCopy").hidden = false;
+  }catch(e){
+    fetchedHTML = ""; fetchedURL = "";
+    meta.textContent = "";
+    err.textContent = "取得できませんでした。多くのサイトはCORS（同一オリジン制限）で" +
+      "他サイトからの取得を禁止しています。CORSを許可しているサイト（公開APIや" +
+      "raw.githubusercontent.com等）では取得できます。\n" + e.message;
+  }
+};
+$("srcCopy").onclick = e => copyText(fetchedHTML, e.currentTarget);
+
+/* メディア抽出 */
+function extractMedia(html, base){
+  const found = new Map();
+  const add = (kind, raw) => {
+    if (!raw) return;
+    raw = raw.trim().replace(/&amp;/g, "&");
+    if (!raw || raw.startsWith("data:") || raw.startsWith("blob:")) return;
+    let abs;
+    try{ abs = new URL(raw, base).href; }catch(e){ return; }
+    if (!found.has(abs)) found.set(abs, kind);
+  };
+  const tagRe = /<(img|source|audio|video)\b[^>]*>/gi;
+  let m;
+  while ((m = tagRe.exec(html))){
+    const tag = m[1].toLowerCase(), attrs = m[0];
+    const kind = tag === "img" ? "画像"
+      : tag === "audio" ? "音声"
+      : tag === "video" ? "動画" : "メディア";
+    const src = attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    if (src) add(kind, src[1] || src[2] || src[3]);
+    const poster = attrs.match(/\bposter\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    if (poster) add("画像", poster[1] || poster[2]);
+    const srcset = attrs.match(/\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    if (srcset){
+      for (const part of (srcset[1] || srcset[2]).split(","))
+        add("画像", part.trim().split(/\s+/)[0]);
+    }
+    for (const attr of ["data-src", "data-original", "data-lazy-src"]){
+      const lazy = attrs.match(new RegExp("\\b" + attr + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", "i"));
+      if (lazy) add(kind, lazy[1] || lazy[2]);
+    }
+  }
+  const og = html.match(/<meta[^>]+property\s*=\s*["']og:image["'][^>]*>/i);
+  if (og){
+    const c = og[0].match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+    if (c) add("画像", c[1] || c[2]);
+  }
+  return [...found].map(([url, kind]) => ({url, kind}));
+}
+$("mediaExtract").onclick = () => {
+  const list = $("mediaList"), meta = $("mediaMeta");
+  list.innerHTML = "";
+  if (!fetchedHTML){
+    meta.textContent = "先に「ソース」でHTMLを取得してください。";
+    return;
+  }
+  const items = extractMedia(fetchedHTML, fetchedURL);
+  meta.textContent = items.length + "件（" + hostOf(fetchedURL) + "）";
+  if (!items.length){
+    list.innerHTML = '<div class="empty">メディアURLが見つかりませんでした</div>';
+    return;
+  }
+  for (const item of items){
+    const row = document.createElement("div"); row.className = "media-row";
+    if (item.kind === "画像"){
+      const img = document.createElement("img");
+      img.src = item.url; img.loading = "lazy"; img.alt = "";
+      row.appendChild(img);
+    }
+    const kind = document.createElement("span");
+    kind.className = "kind"; kind.textContent = item.kind;
+    const u = document.createElement("span");
+    u.className = "u mono"; u.textContent = item.url;
+    const dl = document.createElement("a");
+    dl.href = item.url; dl.target = "_blank"; dl.rel = "noopener";
+    dl.setAttribute("download", ""); dl.textContent = "保存";
+    row.append(kind, u, dl);
+    list.appendChild(row);
+  }
+};
+
+/* JSON / URL / Base64 */
+function runTool(inputId, outId, errId, fn){
+  const out = $(outId), err = $(errId);
+  err.textContent = "";
+  try{
+    out.textContent = fn($(inputId).value);
+    out.hidden = false;
+  }catch(e){
+    out.hidden = true;
+    err.textContent = "変換できませんでした: " + e.message;
+  }
+}
+$("jsonFormat").onclick = () =>
+  runTool("jsonIn", "jsonOut", "jsonErr", v => JSON.stringify(JSON.parse(v), null, 2));
+$("jsonMinify").onclick = () =>
+  runTool("jsonIn", "jsonOut", "jsonErr", v => JSON.stringify(JSON.parse(v)));
+$("jsonCopy").onclick = e => copyText($("jsonOut").textContent, e.currentTarget);
+
+$("urlEnc").onclick = () =>
+  runTool("urlIn", "urlOut", "urlErr", v => encodeURIComponent(v));
+$("urlDec").onclick = () =>
+  runTool("urlIn", "urlOut", "urlErr", v => decodeURIComponent(v.replace(/\+/g, " ")));
+$("urlCopy").onclick = e => copyText($("urlOut").textContent, e.currentTarget);
+
+const b64enc = s => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const b64dec = s => new TextDecoder().decode(
+  Uint8Array.from(atob(s.replace(/\s/g, "")), c => c.charCodeAt(0)));
+$("b64Enc").onclick = () => runTool("b64In", "b64Out", "b64Err", b64enc);
+$("b64Dec").onclick = () => runTool("b64In", "b64Out", "b64Err", b64dec);
+$("b64Copy").onclick = e => copyText($("b64Out").textContent, e.currentTarget);
+
+show();
+</script>
+</body>
+</html>
