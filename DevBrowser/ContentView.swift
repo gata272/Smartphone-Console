@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var dragStartHeight: Double? = nil
     @FocusState private var urlFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 上下バーを隠してWeb表示を全画面にしているかどうか
     @State private var chromeHidden = false
     @State private var scrollAnchorY: CGFloat = 0
@@ -36,8 +37,11 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !chromeHidden {
-                topBar
-                tabBar
+                Group {
+                    topBar
+                    tabBar
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
 
                 // アドレス入力と読み込みの失敗は、直し方と一緒にその場に出す
                 if let message = model.addressMessage ?? model.loadErrorMessage {
@@ -54,12 +58,14 @@ struct ContentView: View {
                         }
                     }
                     .padding(.horizontal, DBSpace.l)
+                    .transition(.opacity)
                 }
 
                 if model.isLoading {
                     ProgressView(value: model.progress)
                         .progressViewStyle(.linear)
                         .tint(.dbAccent)
+                        .transition(.opacity)
                 }
             }
 
@@ -68,11 +74,12 @@ struct ContentView: View {
                     .id(model.id)
                 if model.showingStartPage {
                     StartPageView(model: model)
+                        .transition(.opacity)
                 }
                 if chromeHidden {
                     // バーを隠している間も、タップ1回で戻せる小さなボタンを残す
                     Button {
-                        withAnimation(.dbSpring) {
+                        dbAnimate {
                             chromeHidden = false
                         }
                         scrollAnchorY = model.scrollY
@@ -92,36 +99,51 @@ struct ContentView: View {
                     .buttonStyle(.dbPressable)
                     .padding(.trailing, DBSpace.m)
                     .padding(.bottom, DBSpace.m)
+                    .transition(.scale(scale: 0.85).combined(with: .opacity))
                     .accessibilityLabel("上下のバーを表示する")
                 }
             }
 
             if showTools && !chromeHidden {
                 toolsPanel
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             if !chromeHidden {
-                DBHairline()
-                bottomBar
+                Group {
+                    DBHairline()
+                    bottomBar
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .tint(.dbAccent)
         .background(Color(.systemBackground))
+        .dbSpringAnimation(.dbSpringPanel, value: chromeHidden)
+        .dbSpringAnimation(.dbSpringPanel, value: showTools)
+        .dbSpringAnimation(value: model.showingStartPage)
+        .dbSpringAnimation(value: model.isLoading)
         .onChange(of: model.scrollY) { _, newY in
             updateChromeVisibility(scrollY: newY)
         }
         .onChange(of: tabs.activeTabID) { _, _ in
+            DBHaptics.selection()
             chromeHidden = false
             scrollAnchorY = model.scrollY
         }
         .onChange(of: tabs.activeWindowID) { _, _ in
+            DBHaptics.selection()
             chromeHidden = false
             scrollAnchorY = model.scrollY
+        }
+        .onChange(of: toolTab) { _, _ in
+            DBHaptics.selection()
         }
         .alert("ウィンドウ名を変更", isPresented: $showRenameWindow) {
             TextField("ウィンドウ名", text: $renameText)
             Button("保存") {
                 tabs.renameActiveWindow(renameText)
+                DBHaptics.success()
             }
             Button("キャンセル", role: .cancel) {}
         } message: {
@@ -133,6 +155,7 @@ struct ContentView: View {
             titleVisibility: .visible
         ) {
             Button("ウィンドウを閉じる", role: .destructive) {
+                DBHaptics.warning()
                 tabs.closeWindow(tabs.activeWindow)
             }
             Button("キャンセル", role: .cancel) {}
@@ -174,17 +197,26 @@ struct ContentView: View {
         }
         if scrollY < 40 {
             if chromeHidden {
-                withAnimation(.dbSpring) { chromeHidden = false }
+                dbAnimate { chromeHidden = false }
             }
             scrollAnchorY = scrollY
         } else if !chromeHidden, scrollY - scrollAnchorY > 32, scrollY > 90 {
-            withAnimation(.dbSpring) { chromeHidden = true }
+            dbAnimate { chromeHidden = true }
             scrollAnchorY = scrollY
         } else if chromeHidden, scrollAnchorY - scrollY > 32 {
-            withAnimation(.dbSpring) { chromeHidden = false }
+            dbAnimate { chromeHidden = false }
             scrollAnchorY = scrollY
         } else if abs(scrollY - scrollAnchorY) > 32 {
             scrollAnchorY = scrollY
+        }
+    }
+
+    /// Reduce Motion時はアニメーションなしで切り替える
+    private func dbAnimate(_ changes: () -> Void) {
+        if reduceMotion {
+            changes()
+        } else {
+            withAnimation(.dbSpringPanel, changes)
         }
     }
 
@@ -232,7 +264,7 @@ struct ContentView: View {
                 RoundedRectangle(cornerRadius: DBRadius.m, style: .continuous)
                     .strokeBorder(urlFocused ? Color.dbAccent : Color.clear, lineWidth: 1.5)
             }
-            .animation(.dbSpring, value: urlFocused)
+            .dbSpringAnimation(.dbSpringQuick, value: urlFocused)
 
             if model.isLoading {
                 DBIconButton(icon: "xmark", label: "読み込みを中止") {
@@ -317,7 +349,8 @@ struct ContentView: View {
         }
         .padding(.horizontal, DBSpace.s)
         .padding(.bottom, DBSpace.xs)
-        .animation(.dbSpring, value: tabs.activeTabID)
+        .dbSpringAnimation(.dbSpringQuick, value: tabs.activeTabID)
+        .dbSpringAnimation(.dbSpringQuick, value: tabs.tabs.count)
     }
 
     /// ウィンドウの切替・追加・名前変更・削除。
@@ -410,7 +443,7 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                     .frame(minHeight: 44)
                     DBIconButton(icon: "xmark.circle.fill", label: "ツールパネルを閉じる") {
-                        withAnimation(.dbSpring) {
+                        dbAnimate {
                             showTools = false
                         }
                     }
@@ -434,6 +467,7 @@ struct ContentView: View {
                 }
                 .id(model.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .dbSpringAnimation(.dbSpringQuick, value: toolTab)
             }
             .frame(height: dynamicTypeSize.isAccessibilitySize ? max(toolHeight, 380) : toolHeight)
         }
@@ -465,7 +499,7 @@ struct ContentView: View {
             DBIconButton(icon: showTools ? "wrench.and.screwdriver.fill" : "wrench.and.screwdriver",
                          label: showTools ? "ツールパネルを閉じる" : "ツールパネルを開く",
                          isActive: showTools) {
-                withAnimation(.dbSpring) {
+                dbAnimate {
                     showTools.toggle()
                 }
             }
@@ -492,7 +526,7 @@ struct ContentView: View {
                     Label("新しいウィンドウ", systemImage: "plus.rectangle.on.rectangle")
                 }
                 Button {
-                    withAnimation(.dbSpring) {
+                    dbAnimate {
                         chromeHidden = true
                     }
                     scrollAnchorY = model.scrollY

@@ -64,6 +64,7 @@ struct CookiesToolView: View {
                             Button {
                                 UIPasteboard.general.string = cookie.value
                                 copiedMessage = "\(cookie.name) の値をコピーしました"
+                                DBHaptics.success()
                             } label: {
                                 Image(systemName: "doc.on.doc")
                                     .font(.caption)
@@ -91,6 +92,7 @@ struct CookiesToolView: View {
                     .onTapGesture {
                         UIPasteboard.general.string = cookie.value
                         copiedMessage = "\(cookie.name) の値をコピーしました"
+                        DBHaptics.success()
                     }
                     .listRowInsets(EdgeInsets(top: 4, leading: DBSpace.m, bottom: 4, trailing: DBSpace.m))
                     .listRowSeparatorTint(Color.dbHairline.opacity(0.55))
@@ -109,6 +111,7 @@ struct CookiesToolView: View {
                 Button {
                     UIPasteboard.general.string = model.cookieHeader(forHost: model.currentHost)
                     copiedMessage = "現在のサイトのCookieヘッダーをコピーしました"
+                    DBHaptics.success()
                 } label: {
                     Label("現在のサイト分をまとめてコピー", systemImage: "doc.on.doc")
                         .font(.caption)
@@ -127,11 +130,14 @@ struct CookiesToolView: View {
                         .font(.caption)
                         .foregroundStyle(.green)
                         .lineLimit(1)
+                        .transition(.opacity)
                 }
             }
             .padding(.horizontal, DBSpace.m)
             .padding(.vertical, DBSpace.s)
         }
+        .dbSpringAnimation(.dbSpringQuick, value: onlyCurrentSite)
+        .dbSpringAnimation(.dbSpringQuick, value: copiedMessage)
         .onAppear {
             model.fetchCookies()
         }
@@ -168,6 +174,7 @@ struct DataToolView: View {
 
                 if let message = model.dataMessage {
                     DBMessage(text: message, kind: .success)
+                        .transition(.opacity)
                 }
             }
             .frame(maxWidth: 560, alignment: .leading)
@@ -183,6 +190,7 @@ struct DataToolView: View {
             titleVisibility: .visible
         ) {
             Button(pendingLabel, role: .destructive) {
+                DBHaptics.warning()
                 if let kinds = pendingKinds {
                     model.dataMessage = nil
                     model.clearData(kinds: kinds)

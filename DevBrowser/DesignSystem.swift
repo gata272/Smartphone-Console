@@ -27,6 +27,43 @@ enum DBRadius {
 extension Animation {
     /// 既定の動き。跳ねすぎず、止まるべきところで止まる
     static let dbSpring = Animation.spring(response: 0.35, dampingFraction: 1.0)
+    /// タブ・チップ等の小さな切替用
+    static let dbSpringQuick = Animation.spring(response: 0.28, dampingFraction: 1.0)
+    /// パネル・バーの開閉用（少しゆっくり、行き過ぎない）
+    static let dbSpringPanel = Animation.spring(response: 0.42, dampingFraction: 1.0)
+}
+
+/// Reduce Motionを尊重するspringアニメーション。
+/// 「視差効果を減らす」がONのときはアニメーションなしで即時切り替える
+private struct DBSpringAnimationModifier<Value: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var value: Value
+    var animation: Animation
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : animation, value: value)
+    }
+}
+
+extension View {
+    func dbSpringAnimation<Value: Equatable>(_ animation: Animation = .dbSpring,
+                                             value: Value) -> some View {
+        modifier(DBSpringAnimationModifier(value: value, animation: animation))
+    }
+}
+
+/// 意味のある瞬間だけに使う触覚フィードバック。
+/// 切替はselection、完了はsuccess、破壊的操作の確定はwarningに限る
+enum DBHaptics {
+    static func selection() {
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+    static func warning() {
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+    }
 }
 
 extension Color {
@@ -48,11 +85,13 @@ extension Color {
 
 /// 押すと少し縮むボタン。タップ領域は呼び出し側で44pt以上を確保する
 struct DBPressableButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
             .opacity(configuration.isPressed ? 0.75 : 1)
-            .animation(.dbSpring, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .dbSpringQuick, value: configuration.isPressed)
     }
 }
 

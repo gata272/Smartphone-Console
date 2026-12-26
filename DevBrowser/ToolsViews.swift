@@ -71,6 +71,7 @@ struct ConsoleToolView: View {
                             .contextMenu {
                                 Button {
                                     UIPasteboard.general.string = entry.text
+                                    DBHaptics.success()
                                 } label: {
                                     Label("コピー", systemImage: "doc.on.doc")
                                 }
@@ -84,7 +85,7 @@ struct ConsoleToolView: View {
                 }
                 .onChange(of: model.consoleEntries.count) { _ in
                     if let last = model.consoleEntries.last {
-                        withAnimation {
+                        withAnimation(.dbSpringQuick) {
                             proxy.scrollTo(last.id, anchor: .bottom)
                         }
                     }
@@ -278,12 +279,19 @@ struct ElementsToolView: View {
                              message: "「要素を選択」でページ内の要素をタップすると、属性・スタイルと中の画像・音声・動画が表示されます。「画像一覧」ではページ内の全画像を保存できます。")
             }
         }
+        .dbSpringAnimation(.dbSpringQuick, value: showSource)
+        .dbSpringAnimation(.dbSpringQuick, value: showImages)
+        .dbSpringAnimation(.dbSpringQuick, value: model.pickerOn)
+        .dbSpringAnimation(.dbSpringQuick, value: model.imageMessage)
     }
 
     /// 要素ツールの操作チップ。選択中はアクセントで塗る
     private func actionChip(label: String, icon: String, isActive: Bool,
                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            DBHaptics.selection()
+            withAnimation(.dbSpringQuick) { action() }
+        } label: {
             Label(label, systemImage: icon)
                 .font(.caption)
                 .fontWeight(.semibold)
@@ -390,6 +398,8 @@ struct ElementsToolView: View {
             set: { if $0 == nil { model.downloadedMediaURL = nil } }
         )) { item in
             ShareSheetView(url: item.url)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
     }
 }
@@ -420,6 +430,7 @@ struct MediaRowView: View {
             Button {
                 UIPasteboard.general.string = media.url
                 model.imageMessage = "\(media.kindText)URLをコピーしました"
+                DBHaptics.success()
             } label: {
                 Image(systemName: "doc.on.doc")
                     .frame(width: 44, height: 44)
@@ -428,6 +439,7 @@ struct MediaRowView: View {
             .buttonStyle(.dbPressable)
             .accessibilityLabel("\(media.kindText)URLをコピー")
             Button {
+                DBHaptics.selection()
                 model.downloadMedia(media)
             } label: {
                 Image(systemName: "square.and.arrow.down")
@@ -441,6 +453,7 @@ struct MediaRowView: View {
         .contentShape(Rectangle())
         // 行そのものをタップしてもダウンロードできる（小さいボタンを狙わない）
         .onTapGesture {
+            DBHaptics.selection()
             model.downloadMedia(media)
         }
     }
@@ -499,6 +512,7 @@ struct ImageRowView: View {
             Button {
                 UIPasteboard.general.string = image.url
                 model.imageMessage = "画像URLをコピーしました"
+                DBHaptics.success()
             } label: {
                 Image(systemName: "doc.on.doc")
                     .frame(width: 44, height: 44)
@@ -507,6 +521,7 @@ struct ImageRowView: View {
             .buttonStyle(.dbPressable)
             .accessibilityLabel("画像URLをコピー")
             Button {
+                DBHaptics.selection()
                 model.saveImage(image)
             } label: {
                 Image(systemName: "square.and.arrow.down")
@@ -520,6 +535,7 @@ struct ImageRowView: View {
         .contentShape(Rectangle())
         // 行そのものをタップしても保存できる
         .onTapGesture {
+            DBHaptics.selection()
             model.saveImage(image)
         }
     }
@@ -689,7 +705,8 @@ struct NetworkToolView: View {
             } else {
             List(Array(visibleEntries.reversed())) { entry in
                 Button {
-                    selected = entry
+                    DBHaptics.selection()
+                    withAnimation(.dbSpringQuick) { selected = entry }
                 } label: {
                     HStack(spacing: DBSpace.s) {
                         Text(entry.method.uppercased())
@@ -719,6 +736,7 @@ struct NetworkToolView: View {
                 .contextMenu {
                     Button {
                         UIPasteboard.general.string = entry.url
+                        DBHaptics.success()
                     } label: {
                         Label("URLをコピー", systemImage: "doc.on.doc")
                     }
@@ -760,8 +778,10 @@ struct NetworkToolView: View {
                 }
                 .padding(.horizontal, DBSpace.m)
                 .padding(.bottom, DBSpace.m)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .dbSpringAnimation(.dbSpringQuick, value: selected?.id)
     }
 
     private func statusText(_ entry: NetworkEntry) -> String {
