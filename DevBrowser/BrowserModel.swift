@@ -574,6 +574,13 @@ final class BrowserModel: ObservableObject, Identifiable {
         }
         addressMessage = nil
         loadErrorMessage = nil
+        // 音声・動画ファイルへの直接URLは、ネイティブプレイヤーで開くと
+        // 保存導線が無いため、ダウンロードに回す（例: video.twimg.com の mp4）
+        if let media = Self.directMedia(from: url) {
+            showingStartPage = false
+            downloadMedia(media)
+            return
+        }
         showingStartPage = false
         pendingRestoreURL = nil
         lastKnownURL = url
@@ -955,6 +962,28 @@ final class BrowserModel: ObservableObject, Identifiable {
                 ? "\(saved)枚すべて保存しました"
                 : "\(saved)枚を保存しました（\(failed)枚失敗）"
         }
+    }
+
+    /// URLが音声・動画ファイルそのものなら、ダウンロード用PageMediaを返す。
+    static func directMedia(from url: URL) -> PageMedia? {
+        let ext = url.pathExtension.lowercased()
+        let videoExts: Set<String> = ["mp4", "mov", "webm", "m4v"]
+        let audioExts: Set<String> = ["mp3", "m4a", "aac", "ogg", "oga", "wav", "flac", "opus"]
+        if videoExts.contains(ext) {
+            return PageMedia(url: url.absoluteString, kind: "video",
+                             mime: "video/\(ext)", duration: 0)
+        }
+        if audioExts.contains(ext) {
+            return PageMedia(url: url.absoluteString, kind: "audio",
+                             mime: "audio/\(ext)", duration: 0)
+        }
+        return nil
+    }
+
+    /// ページ内のメディアファイルへのリンクをダウンロードする。
+    func downloadDirectMedia(_ url: URL) {
+        guard let media = Self.directMedia(from: url) else { return }
+        downloadMedia(media)
     }
 
     // MARK: - 音声・動画のダウンロード

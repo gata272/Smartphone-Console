@@ -118,6 +118,16 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
             }
             return
         }
+        // 音声・動画ファイルへのリンクは、プレイヤーで開かずダウンロードする
+        if navigationAction.navigationType == .linkActivated,
+           navigationAction.targetFrame?.isMainFrame == true,
+           BrowserModel.directMedia(from: url) != nil {
+            decisionHandler(.cancel)
+            if let model {
+                Task { @MainActor in model.downloadDirectMedia(url) }
+            }
+            return
+        }
         let scheme = url.scheme?.lowercased() ?? ""
         if ["http", "https", "about", "data", "blob"].contains(scheme) {
             decisionHandler(.allow)
