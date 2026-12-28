@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var showRenameWindow = false
     @State private var renameText = ""
     @State private var showCloseWindowConfirm = false
+    @State private var showHistory = false
 
     private let toolTabs = ["コンソール", "要素", "Network", "Cookie", "データ", "連打"]
 
@@ -138,6 +139,13 @@ struct ContentView: View {
         }
         .onChange(of: toolTab) { _, _ in
             DBHaptics.selection()
+        }
+        .sheet(isPresented: $showHistory) {
+            HistoryView(tabs: tabs) { entry, newTab in
+                showHistory = false
+                if newTab { tabs.addTab() }
+                tabs.activeTab.loadURL(entry.urlString)
+            }
         }
         .alert("ウィンドウ名を変更", isPresented: $showRenameWindow) {
             TextField("ウィンドウ名", text: $renameText)
@@ -290,21 +298,36 @@ struct ContentView: View {
                 HStack(spacing: 6) {
                     ForEach(tabs.tabs) { tab in
                         HStack(spacing: 2) {
+                            if tab.isMuted {
+                                Image(systemName: "speaker.slash.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("ミュート中")
+                            }
                             Text(tab.tabTitle)
                                 .font(.caption)
                                 .fontWeight(tab.id == tabs.activeTabID ? .semibold : .regular)
                                 .lineLimit(1)
                                 .frame(maxWidth: 110, alignment: .leading)
-                            Button {
-                                tabs.closeTab(tab)
-                            } label: {
-                                Image(systemName: "xmark")
+                            if tab.isLocked {
+                                Image(systemName: "lock.fill")
                                     .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(Color.dbAccent)
                                     .frame(width: 32, height: 36)
                                     .contentShape(Rectangle())
+                                    .accessibilityLabel("ロック中（長押しで解除）")
+                            } else {
+                                Button {
+                                    tabs.closeTab(tab)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 32, height: 36)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("タブを閉じる")
                             }
-                            .accessibilityLabel("タブを閉じる")
                         }
                         .padding(.leading, DBSpace.m)
                         .padding(.trailing, DBSpace.xs)
@@ -331,6 +354,27 @@ struct ContentView: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             tabs.activate(tab)
+                        }
+                        .contextMenu {
+                            Button {
+                                tabs.toggleLock(tab)
+                            } label: {
+                                Label(tab.isLocked ? "ロックを解除" : "タブをロック",
+                                      systemImage: tab.isLocked ? "lock.open" : "lock")
+                            }
+                            Button {
+                                tabs.toggleMute(tab)
+                            } label: {
+                                Label(tab.isMuted ? "ミュートを解除" : "タブをミュート",
+                                      systemImage: tab.isMuted ? "speaker.wave.2" : "speaker.slash")
+                            }
+                            if !tab.isLocked {
+                                Button(role: .destructive) {
+                                    tabs.closeTab(tab)
+                                } label: {
+                                    Label("タブを閉じる", systemImage: "xmark")
+                                }
+                            }
                         }
                     }
                     Button {
@@ -498,6 +542,9 @@ struct ContentView: View {
 
             Spacer()
 
+            DBIconButton(icon: "clock.arrow.circlepath", label: "履歴を開く") {
+                showHistory = true
+            }
             DBIconButton(icon: showTools ? "wrench.and.screwdriver.fill" : "wrench.and.screwdriver",
                          label: showTools ? "ツールパネルを閉じる" : "ツールパネルを開く",
                          isActive: showTools) {
@@ -633,5 +680,96 @@ struct StartPageView: View {
             .padding(.bottom, DBSpace.xl)
         }
         .background(Color(.systemBackground))
+    }
+}
+
+
+// MARK: - 履歴
+
+struct HistoryView: View {
+    @ObservedObject var tabs: TabsModel
+    var onOpen: (HistoryEntry, Bool) -> Void
+    @State private var query = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var visible: [HistoryEntry] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return tabs.history }
+        return tabs.history.filter {
+            $0.title.lowercased().contains(q) || $0.urlString.lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if tabs.history.isEmpty {
+                    DBEmptyState(icon: "clock.arrow.circlepath",
+                                 message: "まだ履歴がありません。ページを開くとここに残ります。")
+                } else {
+                    List {
+                        ForEach(visible) { entry in
+                            Button {
+                                onOpen(entry, false)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.title)
+                                        .font(.subheadline)
+                                        .lineLimit(1)
+                                        .foregroundStyle(.primary)
+                                    Text(entry.urlString)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .foregroundStyle(.secondary)
+                                    Text(entry.visitedAt.formatted(date: .abbreviated,
+                                                                   time: .shortened))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    tabs.deleteHistory(entry)
+                                } label: {
+                                    Label("削除", systemImage: "trash")
+                                }
+                            }
+                            .contextMenu {
+                                Button {
+                                    onOpen(entry, true)
+                                } label: {
+                                    Label("新しいタブで開く", systemImage: "plus.square.on.square")
+                                }
+                                Button {
+                                    UIPasteboard.general.string = entry.urlString
+                                } label: {
+                                    Label("URLをコピー", systemImage: "doc.on.doc")
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("履歴")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "タイトル・URLで探す")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if !tabs.history.isEmpty {
+                        Button("すべて消去", role: .destructive) {
+                            tabs.clearHistory()
+                        }
+                        .frame(minHeight: 44)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                        .frame(minHeight: 44)
+                }
+            }
+        }
     }
 }

@@ -36,6 +36,16 @@ struct PersistedTabState: Codable {
     var urlString: String?
     var title: String
     var showingStartPage: Bool
+    var isLocked: Bool? = nil
+    var isMuted: Bool? = nil
+}
+
+/// 履歴1件
+struct HistoryEntry: Codable, Identifiable {
+    var id: UUID = UUID()
+    var urlString: String
+    var title: String
+    var visitedAt: Date
 }
 
 /// 永続化する1ウィンドウ分の状態
@@ -93,6 +103,8 @@ final class TabsModel: ObservableObject {
     private var settingsCancellables: Set<AnyCancellable> = []
 
     private static let stateKey = "devbrowser_windows_v1"
+    private static let historyKey = "devbrowser_history_v1"
+    @Published var history: [HistoryEntry] = []
 
     init() {
         if let restored = Self.loadPersistedState(), !restored.windows.isEmpty {
@@ -114,6 +126,10 @@ final class TabsModel: ObservableObject {
             )
             windows = [window]
             activeWindowID = window.id
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.historyKey),
+           let decoded = try? JSONDecoder().decode([HistoryEntry].self, from: data) {
+            history = decoded
         }
         subscribeToActive()
         // 表示中ウィンドウの表示中タブだけ、復元URLを読み込む（他はタブを開いた時に読み込む）
@@ -251,6 +267,7 @@ final class TabsModel: ObservableObject {
     }
 
     func closeTab(_ tab: BrowserModel) {
+        guard !tab.isLocked else { return }
         let window = activeWindow
         guard let index = window.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         window.tabs.remove(at: index)
@@ -262,6 +279,51 @@ final class TabsModel: ObservableObject {
             activate(window.tabs[min(index, window.tabs.count - 1)])
         } else {
             saveState()
+        }
+    }
+
+    func toggleLock(_ tab: BrowserModel) {
+        tab.isLocked.toggle()
+        objectWillChange.send()
+        saveState()
+    }
+
+    func toggleMute(_ tab: BrowserModel) {
+        tab.setMuted(!tab.isMuted)
+        objectWillChange.send()
+        saveState()
+    }
+
+    // MARK: - 履歴
+
+    func recordHistory(url: URL, title: String) {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        let entry = HistoryEntry(urlString: url.absoluteString,
+                                 title: title.isEmpty ? (url.host ?? url.absoluteString) : title,
+                                 visitedAt: Date())
+        // 直前と同じURLは時刻だけ更新する
+        if let first = history.first, first.urlString == entry.urlString {
+            history[0] = entry
+        } else {
+            history.insert(entry, at: 0)
+        }
+        if history.count > 500 { history = Array(history.prefix(500)) }
+        saveHistory()
+    }
+
+    func deleteHistory(_ entry: HistoryEntry) {
+        history.removeAll { $0.id == entry.id }
+        saveHistory()
+    }
+
+    func clearHistory() {
+        history = []
+        saveHistory()
+    }
+
+    private func saveHistory() {
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: Self.historyKey)
         }
     }
 
@@ -306,10 +368,15 @@ final class TabsModel: ObservableObject {
             dataStore: dataStore,
             restoredURLString: persisted?.urlString,
             restoredTitle: persisted?.title ?? "",
-            showingStartPage: persisted?.showingStartPage ?? true
+            showingStartPage: persisted?.showingStartPage ?? true,
+            isLocked: persisted?.isLocked ?? false,
+            isMuted: persisted?.isMuted ?? false
         )
         tab.onStateChange = { [weak self] in
             self?.saveState()
+        }
+        tab.onNavigate = { [weak self] url, title in
+            self?.recordHistory(url: url, title: title)
         }
         return tab
     }
@@ -330,7 +397,9 @@ final class TabsModel: ObservableObject {
                             id: tab.id,
                             urlString: tab.persistedURLString,
                             title: tab.pageTitle,
-                            showingStartPage: tab.showingStartPage
+                            showingStartPage: tab.showingStartPage,
+                            isLocked: tab.isLocked,
+                            isMuted: tab.isMuted
                         )
                     }
                 )
@@ -369,6 +438,8 @@ final class BrowserModel: ObservableObject, Identifiable {
     let webView: WKWebView
     /// URL・タイトル・スタートページ表示が変わったときに呼ばれる（構成の永続化用）
     var onStateChange: (() -> Void)?
+    /// ページ読み込み完了時に呼ばれる（履歴記録用）
+    var onNavigate: ((URL, String) -> Void)?
     /// 復元待ちのURL（タブを開いたときに読み込む）
     private var pendingRestoreURL: URL?
     /// 最後に読み込みを指示した／確定したURL（永続化用）
@@ -404,6 +475,10 @@ final class BrowserModel: ObservableObject, Identifiable {
     @Published var loadErrorMessage: String?
     /// window.open で開かれたポップアップ（Googleログイン等）。opener関係を保つため実物の子WebViewを持つ
     @Published var popupWebView: WKWebView?
+    /// ロック中はタブを閉じられない（×誤タップ防止）
+    @Published var isLocked = false
+    /// ミュート中はページ内の音声・動画を無音にする
+    @Published var isMuted = false
 
     var injectionEnabled: Bool {
         get { settings.injectionEnabled }
@@ -430,13 +505,16 @@ final class BrowserModel: ObservableObject, Identifiable {
     init(settings: BrowserSettings, id: UUID = UUID(), windowID: UUID = UUID(),
          dataStore: WKWebsiteDataStore = .default(),
          restoredURLString: String? = nil, restoredTitle: String = "",
-         showingStartPage: Bool = true) {
+         showingStartPage: Bool = true,
+         isLocked: Bool = false, isMuted: Bool = false) {
         self.id = id
         self.windowID = windowID
         self.dataStore = dataStore
         self.settings = settings
         self.showingStartPage = showingStartPage
         self.pageTitle = restoredTitle
+        self.isLocked = isLocked
+        self.isMuted = isMuted
         if !showingStartPage, let restoredURLString,
            let url = URL(string: restoredURLString) {
             self.pendingRestoreURL = url
@@ -1101,6 +1179,49 @@ final class BrowserModel: ObservableObject, Identifiable {
             } catch {
                 imageMessage = "ダウンロードに失敗しました：\(error.localizedDescription)"
             }
+        }
+    }
+
+    // MARK: - ミュートと履歴
+
+    func setMuted(_ muted: Bool) {
+        isMuted = muted
+        applyMute()
+    }
+
+    /// ページ内の全メディアをミュート／解除する。
+    /// 後から追加されるメディアにも効くよう、ミュート中は監視タイマーを回す。
+    func applyMute() {
+        let js = isMuted ? """
+        (function(){
+          function muteAll(){
+            document.querySelectorAll('audio, video').forEach(function(m){
+              if (!m.__dbMutedByUs) { m.__dbPrevMuted = m.muted; m.__dbMutedByUs = true; }
+              m.muted = true;
+            });
+          }
+          muteAll();
+          if (window.__dbMuteTimer) clearInterval(window.__dbMuteTimer);
+          window.__dbMuteTimer = setInterval(muteAll, 1000);
+          return 'muted';
+        })()
+        """ : """
+        (function(){
+          if (window.__dbMuteTimer) { clearInterval(window.__dbMuteTimer); window.__dbMuteTimer = null; }
+          document.querySelectorAll('audio, video').forEach(function(m){
+            if (m.__dbMutedByUs) { m.muted = !!m.__dbPrevMuted; m.__dbMutedByUs = false; }
+          });
+          return 'unmuted';
+        })()
+        """
+        webView.evaluateJavaScript(js)
+    }
+
+    /// 読み込み完了時: ミュート再適用と履歴記録
+    func handleDidFinish() {
+        if isMuted { applyMute() }
+        if let url = webView.url, !showingStartPage {
+            onNavigate?(url, pageTitle.isEmpty ? (webView.title ?? "") : pageTitle)
         }
     }
 

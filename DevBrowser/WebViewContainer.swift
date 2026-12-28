@@ -55,6 +55,7 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         Task { @MainActor in
             model.loadErrorMessage = nil
             model.syncFromWebView()
+            model.handleDidFinish()
             model.fetchCookies()
             model.checkInjection()
         }
