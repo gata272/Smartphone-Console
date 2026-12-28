@@ -798,3 +798,107 @@ struct NetworkToolView: View {
         return .green
     }
 }
+
+
+// MARK: - 連打（オートクリック）
+
+struct AutoClickToolView: View {
+    @ObservedObject var model: BrowserModel
+    @AppStorage("devbrowser_autoclick_selector") private var selector = ""
+    @AppStorage("devbrowser_autoclick_interval") private var intervalMs = 500
+    @AppStorage("devbrowser_autoclick_max") private var maxCount = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: DBSpace.m) {
+                VStack(alignment: .leading, spacing: DBSpace.s) {
+                    Text("対象セレクタ")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    TextField("例: button.submit / #like", text: $selector)
+                        .font(.system(.subheadline, design: .monospaced))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .padding(.horizontal, DBSpace.m)
+                        .frame(minHeight: 44)
+                        .dbCard(radius: DBRadius.m)
+                    if let picked = model.picked {
+                        Button {
+                            selector = picked.path
+                        } label: {
+                            Label("要素タブで選んだ要素を使う（\(picked.tag)）",
+                                  systemImage: "scope")
+                                .font(.caption.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
+                        .foregroundStyle(Color.dbAccent)
+                    }
+                }
+
+                Stepper(value: $intervalMs, in: 50...5000, step: 50) {
+                    HStack {
+                        Text("間隔")
+                        Spacer()
+                        Text("\(intervalMs) ms")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(minHeight: 44)
+
+                Stepper(value: $maxCount, in: 0...100000, step: 10) {
+                    HStack {
+                        Text("回数")
+                        Spacer()
+                        Text(maxCount == 0 ? "無制限" : "\(maxCount)回")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(minHeight: 44)
+
+                if model.autoClickRunning {
+                    HStack(spacing: DBSpace.m) {
+                        Text("\(model.autoClickCount)回")
+                            .font(.title3.weight(.semibold).monospacedDigit())
+                        Spacer()
+                        Button(role: .destructive) {
+                            model.stopAutoClick()
+                        } label: {
+                            Label("止める", systemImage: "stop.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, DBSpace.m)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                } else {
+                    Button {
+                        model.startAutoClick(selector: selector,
+                                             intervalMs: intervalMs,
+                                             maxCount: maxCount)
+                    } label: {
+                        Label("連打を開始", systemImage: "hand.tap.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(.white)
+                            .background(Color.dbAccent,
+                                        in: RoundedRectangle(cornerRadius: DBRadius.m,
+                                                             style: .continuous))
+                    }
+                    .buttonStyle(.dbPressable)
+                }
+
+                if let message = model.autoClickMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("ページを移動すると止まります。ツールパネルを閉じても連打は続きます。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(DBSpace.m)
+        }
+    }
+}

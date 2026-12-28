@@ -1104,6 +1104,116 @@ final class BrowserModel: ObservableObject, Identifiable {
         }
     }
 
+    // MARK: - 連打（オートクリック）
+
+    @Published var autoClickRunning = false
+    @Published var autoClickCount = 0
+    @Published var autoClickMessage: String? = nil
+    private var autoClickPollTask: Task<Void, Never>? = nil
+
+    /// セレクタの要素を一定間隔でクリックし続ける。maxCount=0 は無制限。
+    /// ページ遷移するとJS側のタイマーは消える（その場合は自動で停止扱い）。
+    func startAutoClick(selector: String, intervalMs: Int, maxCount: Int) {
+        let sel = selector.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sel.isEmpty else {
+            autoClickMessage = "対象のセレクタを入れてください。要素タブで選んだ要素も使えます。"
+            return
+        }
+        let selJSON = (try? JSONSerialization.data(withJSONObject: [sel]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        let js = """
+        (function(){
+          if (window.__dbAC && window.__dbAC.timer) clearInterval(window.__dbAC.timer);
+          var sel = \(selJSON)[0];
+          var first = null;
+          try { first = document.querySelector(sel); } catch(e) { return 'bad-selector'; }
+          if (!first) return 'not-found';
+          window.__dbAC = { count: 0, timer: null };
+          function tap(){
+            var el = null;
+            try { el = document.querySelector(sel); } catch(e) {}
+            if (!el) return;
+            var r = el.getBoundingClientRect();
+            var x = r.left + r.width / 2, y = r.top + r.height / 2;
+            var opts = { bubbles: true, cancelable: true, clientX: x, clientY: y,
+                         pointerId: 1, pointerType: 'touch', isPrimary: true };
+            try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch(e) {}
+            try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch(e) {}
+            try { el.dispatchEvent(new PointerEvent('pointerup', opts)); } catch(e) {}
+            try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch(e) {}
+            el.click();
+            window.__dbAC.count++;
+            if (\(maxCount) > 0 && window.__dbAC.count >= \(maxCount)) {
+              clearInterval(window.__dbAC.timer);
+              window.__dbAC.timer = null;
+            }
+          }
+          tap();
+          if (\(maxCount) !== 1) {
+            window.__dbAC.timer = setInterval(tap, \(intervalMs));
+          }
+          return 'started';
+        })()
+        """
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                switch result as? String {
+                case "started":
+                    self.autoClickRunning = true
+                    self.autoClickCount = 0
+                    self.autoClickMessage = nil
+                    self.pollAutoClick()
+                case "not-found":
+                    self.autoClickMessage = "そのセレクタの要素が見つかりません。表示中のページにあるか確かめてください。"
+                case "bad-selector":
+                    self.autoClickMessage = "セレクタの書き方が正しくありません（例: button.submit、#like）。"
+                default:
+                    self.autoClickMessage = "連打を開始できませんでした。ページを再読み込みしてから試してください。"
+                }
+            }
+        }
+    }
+
+    func stopAutoClick() {
+        webView.evaluateJavaScript(
+            "if (window.__dbAC && window.__dbAC.timer) { clearInterval(window.__dbAC.timer); window.__dbAC.timer = null; } 'stopped'")
+        autoClickRunning = false
+        autoClickPollTask?.cancel()
+        autoClickPollTask = nil
+    }
+
+    private func pollAutoClick() {
+        autoClickPollTask?.cancel()
+        autoClickPollTask = Task { @MainActor in
+            while !Task.isCancelled, autoClickRunning {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled else { return }
+                let state: String = await withCheckedContinuation { continuation in
+                    webView.evaluateJavaScript(
+                        "window.__dbAC ? (window.__dbAC.count + ':' + (window.__dbAC.timer ? 'run' : 'done')) : 'gone'"
+                    ) { result, _ in
+                        continuation.resume(returning: result as? String ?? "gone")
+                    }
+                }
+                if state == "gone" {
+                    autoClickRunning = false
+                    autoClickMessage = "ページが変わったため連打を止めました（\(autoClickCount)回）。"
+                    return
+                }
+                let parts = state.split(separator: ":")
+                if let first = parts.first, let count = Int(first) {
+                    autoClickCount = count
+                }
+                if parts.count > 1, parts[1] == "done" {
+                    autoClickRunning = false
+                    autoClickMessage = "\(autoClickCount)回クリックして終わりました。"
+                    return
+                }
+            }
+        }
+    }
+
     // MARK: - Cookie
 
     func fetchCookies() {

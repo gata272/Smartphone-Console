@@ -19,7 +19,7 @@ struct ContentView: View {
     @State private var renameText = ""
     @State private var showCloseWindowConfirm = false
 
-    private let toolTabs = ["コンソール", "要素", "Network", "Cookie", "データ"]
+    private let toolTabs = ["コンソール", "要素", "Network", "Cookie", "データ", "連打"]
 
     /// 表示中のタブ
     private var model: BrowserModel {
@@ -461,8 +461,10 @@ struct ContentView: View {
                         NetworkToolView(model: model)
                     case 3:
                         CookiesToolView(model: model)
-                    default:
+                    case 4:
                         DataToolView(model: model)
+                    default:
+                        AutoClickToolView(model: model)
                     }
                 }
                 .id(model.id)
