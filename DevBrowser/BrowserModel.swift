@@ -1066,10 +1066,18 @@ final class BrowserModel: ObservableObject, Identifiable {
                                          forHTTPHeaderField: "Cookie")
                     }
                 }
-                let (tempURL, response) = try await URLSession.shared.download(for: request)
+                var (tempURL, response) = try await URLSession.shared.download(for: request)
+                // CDNによってはCookie/Referer付きだと403になる（video.twimg.com等）。
+                // その場合は素のリクエストで1回だけ再試行する。
+                if let http = response as? HTTPURLResponse, http.statusCode == 403 {
+                    var plain = URLRequest(url: url)
+                    plain.setValue(settings.userAgentString, forHTTPHeaderField: "User-Agent")
+                    plain.setValue("*/*", forHTTPHeaderField: "Accept")
+                    (tempURL, response) = try await URLSession.shared.download(for: plain)
+                }
                 if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                     throw NSError(domain: "DevBrowser", code: http.statusCode,
-                                  userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+                                  userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)（\(url.host ?? "")）"])
                 }
                 let dest = FileManager.default.temporaryDirectory
                     .appendingPathComponent(media.fileName)
