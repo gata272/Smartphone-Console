@@ -1113,7 +1113,7 @@ final class BrowserModel: ObservableObject, Identifiable {
 
     /// セレクタの要素を一定間隔でクリックし続ける。maxCount=0 は無制限。
     /// ページ遷移するとJS側のタイマーは消える（その場合は自動で停止扱い）。
-    func startAutoClick(selector: String, intervalMs: Int, maxCount: Int) {
+    func startAutoClick(selector: String, intervalMs: Int, maxCount: Int, burst: Int = 1) {
         let sel = selector.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !sel.isEmpty else {
             autoClickMessage = "対象のセレクタを入れてください。要素タブで選んだ要素も使えます。"
@@ -1148,9 +1148,15 @@ final class BrowserModel: ObservableObject, Identifiable {
               window.__dbAC.timer = null;
             }
           }
-          tap();
-          if (\(maxCount) !== 1) {
-            window.__dbAC.timer = setInterval(tap, \(intervalMs));
+          function burstTap(){
+            for (var i = 0; i < \(burst); i++) {
+              if (\(maxCount) > 0 && window.__dbAC.count >= \(maxCount)) break;
+              tap();
+            }
+          }
+          burstTap();
+          if (window.__dbAC.count < \(maxCount) || \(maxCount) === 0) {
+            window.__dbAC.timer = setInterval(burstTap, \(intervalMs));
           }
           return 'started';
         })()

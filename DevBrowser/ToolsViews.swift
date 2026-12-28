@@ -807,6 +807,7 @@ struct AutoClickToolView: View {
     @AppStorage("devbrowser_autoclick_selector") private var selector = ""
     @AppStorage("devbrowser_autoclick_interval") private var intervalMs = 500
     @AppStorage("devbrowser_autoclick_max") private var maxCount = 0
+    @AppStorage("devbrowser_autoclick_burst") private var burst = 1
 
     var body: some View {
         ScrollView {
@@ -835,7 +836,7 @@ struct AutoClickToolView: View {
                     }
                 }
 
-                Stepper(value: $intervalMs, in: 50...5000, step: 50) {
+                Stepper(value: $intervalMs, in: 10...5000, step: 10) {
                     HStack {
                         Text("間隔")
                         Spacer()
@@ -846,7 +847,18 @@ struct AutoClickToolView: View {
                 }
                 .frame(minHeight: 44)
 
-                Stepper(value: $maxCount, in: 0...100000, step: 10) {
+                Stepper(value: $burst, in: 1...100, step: 1) {
+                    HStack {
+                        Text("1回あたり")
+                        Spacer()
+                        Text("\(burst)クリック（秒約\(burst * 1000 / max(intervalMs, 1))回）")
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(minHeight: 44)
+
+                Stepper(value: $maxCount, in: 0...1000000, step: 10) {
                     HStack {
                         Text("回数")
                         Spacer()
@@ -876,7 +888,8 @@ struct AutoClickToolView: View {
                     Button {
                         model.startAutoClick(selector: selector,
                                              intervalMs: intervalMs,
-                                             maxCount: maxCount)
+                                             maxCount: maxCount,
+                                             burst: burst)
                     } label: {
                         Label("連打を開始", systemImage: "hand.tap.fill")
                             .font(.subheadline.weight(.semibold))
