@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var renameText = ""
     @State private var showCloseWindowConfirm = false
     @State private var showHistory = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private let toolTabs = ["コンソール", "要素", "Network", "Cookie", "データ", "連打"]
 
@@ -139,6 +140,11 @@ struct ContentView: View {
         }
         .onChange(of: toolTab) { _, _ in
             DBHaptics.selection()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                model.recoverAfterResume()
+            }
         }
         .sheet(isPresented: $showHistory) {
             HistoryView(tabs: tabs) { entry, newTab in
@@ -567,6 +573,30 @@ struct ContentView: View {
                 } label: {
                     Label(tabs.settings.injectionEnabled ? "注入OFFにする" : "注入ONにする",
                           systemImage: tabs.settings.injectionEnabled ? "syringe.fill" : "syringe")
+                }
+                Divider()
+                Button {
+                    model.fitPageWidth()
+                } label: {
+                    Label("画面幅に合わせる", systemImage: "arrow.left.and.right")
+                }
+                Button {
+                    model.setPageZoom(model.pageZoom + 0.1)
+                } label: {
+                    Label("拡大（現在\(Int((model.pageZoom * 100).rounded()))%）",
+                          systemImage: "plus.magnifyingglass")
+                }
+                Button {
+                    model.setPageZoom(model.pageZoom - 0.1)
+                } label: {
+                    Label("縮小", systemImage: "minus.magnifyingglass")
+                }
+                if model.pageZoom != 1.0 {
+                    Button {
+                        model.setPageZoom(1.0)
+                    } label: {
+                        Label("ズームを標準に戻す", systemImage: "1.magnifyingglass")
+                    }
                 }
                 Divider()
                 Button {

@@ -49,6 +49,16 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
 
     // MARK: - ナビゲーション
 
+    /// Webコンテンツプロセスが終了したら（メモリ不足等）自動で再読み込みする
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let model else { return }
+        Task { @MainActor in
+            if !model.showingStartPage {
+                webView.reload()
+            }
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loopWarned = false
         guard let model else { return }

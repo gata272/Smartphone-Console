@@ -479,6 +479,8 @@ final class BrowserModel: ObservableObject, Identifiable {
     @Published var isLocked = false
     /// ミュート中はページ内の音声・動画を無音にする
     @Published var isMuted = false
+    /// ページズーム（1.0=標準）。PC向けレイアウトがはみ出す画面で縮小して収める
+    @Published var pageZoom: Double = 1.0
 
     var injectionEnabled: Bool {
         get { settings.injectionEnabled }
@@ -1178,6 +1180,61 @@ final class BrowserModel: ObservableObject, Identifiable {
                 imageMessage = "\(media.kindText)をダウンロードしました（\(sizeText)）。共有先で「ファイルに保存」を選んでください。"
             } catch {
                 imageMessage = "ダウンロードに失敗しました：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: - ページズームと復帰回復
+
+    func setPageZoom(_ zoom: Double) {
+        pageZoom = min(3.0, max(0.25, zoom))
+        webView.pageZoom = CGFloat(pageZoom)
+    }
+
+    /// ページ全体の幅が画面に収まるようズームを合わせる（Discord設定画面等）。
+    func fitPageWidth() {
+        let js = """
+        (function(){
+          var w = Math.max(document.documentElement.scrollWidth,
+                           document.body ? document.body.scrollWidth : 0);
+          return w + ':' + window.innerWidth;
+        })()
+        """
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            Task { @MainActor in
+                guard let self, let text = result as? String else { return }
+                let parts = text.split(separator: ":").compactMap { Double($0) }
+                guard parts.count == 2, parts[0] > 0, parts[1] > 0 else { return }
+                // 現在のズーム込みの実幅から、収まる倍率を逆算する
+                let contentWidth = parts[0] * self.pageZoom
+                let viewportWidth = parts[1] * self.pageZoom
+                if contentWidth > viewportWidth {
+                    self.setPageZoom(self.pageZoom * viewportWidth / contentWidth)
+                } else {
+                    self.setPageZoom(1.0)
+                }
+            }
+        }
+    }
+
+    /// 別アプリから戻ったときの白画面対策。
+    /// Webコンテンツプロセスが死んでいたら再読み込みし、生きていれば再描画を促す。
+    func recoverAfterResume() {
+        guard !showingStartPage, webView.url != nil else { return }
+        webView.evaluateJavaScript("document.readyState") { [weak self] result, error in
+            Task { @MainActor in
+                guard let self else { return }
+                if error != nil || result == nil {
+                    self.webView.reload()
+                } else {
+                    // 描画だけ止まっている場合は、わずかなスクロールで再描画させる
+                    let offset = self.webView.scrollView.contentOffset
+                    self.webView.scrollView.setContentOffset(
+                        CGPoint(x: offset.x, y: offset.y + 1), animated: false)
+                    self.webView.scrollView.setContentOffset(offset, animated: false)
+                    self.webView.setNeedsLayout()
+                    self.webView.layoutIfNeeded()
+                }
             }
         }
     }
