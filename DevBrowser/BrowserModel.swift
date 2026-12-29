@@ -1249,26 +1249,45 @@ final class BrowserModel: ObservableObject, Identifiable {
     /// ページ内の全メディアをミュート／解除する。
     /// 後から追加されるメディアにも効くよう、ミュート中は監視タイマーを回す。
     func applyMute() {
+        // muted=true にすると、サイト側が「音声付きで再生しますか？」と確認を出したり
+        // 勝手に解除したりするため、mutedは触らず音量0で無音にする。
         let js = isMuted ? """
         (function(){
-          function muteAll(){
-            document.querySelectorAll('audio, video').forEach(function(m){
-              if (!m.__dbMutedByUs) { m.__dbPrevMuted = m.muted; m.__dbMutedByUs = true; }
-              m.muted = true;
-            });
+          function silence(m){
+            if (!m.__dbSilencedByUs) {
+              m.__dbPrevVolume = m.volume;
+              m.__dbPrevMuted = m.muted;
+              m.__dbSilencedByUs = true;
+              m.addEventListener('play', function(){
+                if (m.__dbSilencedByUs) { m.volume = 0; }
+              }, true);
+              m.addEventListener('volumechange', function(){
+                if (m.__dbSilencedByUs && m.volume !== 0) { m.volume = 0; }
+              }, true);
+            }
+            if (m.muted) { m.muted = false; }
+            if (m.volume !== 0) { m.volume = 0; }
           }
-          muteAll();
+          function silenceAll(){
+            document.querySelectorAll('audio, video').forEach(silence);
+          }
+          silenceAll();
           if (window.__dbMuteTimer) clearInterval(window.__dbMuteTimer);
-          window.__dbMuteTimer = setInterval(muteAll, 1000);
-          return 'muted';
+          window.__dbMuteTimer = setInterval(silenceAll, 500);
+          return 'silenced';
         })()
         """ : """
         (function(){
           if (window.__dbMuteTimer) { clearInterval(window.__dbMuteTimer); window.__dbMuteTimer = null; }
           document.querySelectorAll('audio, video').forEach(function(m){
-            if (m.__dbMutedByUs) { m.muted = !!m.__dbPrevMuted; m.__dbMutedByUs = false; }
+            if (m.__dbSilencedByUs) {
+              m.__dbSilencedByUs = false;
+              m.volume = (typeof m.__dbPrevVolume === 'number' && m.__dbPrevVolume > 0)
+                ? m.__dbPrevVolume : 1;
+              m.muted = !!m.__dbPrevMuted;
+            }
           });
-          return 'unmuted';
+          return 'restored';
         })()
         """
         webView.evaluateJavaScript(js)
