@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var renameText = ""
     @State private var showCloseWindowConfirm = false
     @State private var showHistory = false
+    @State private var showBookmarks = false
     @Environment(\.scenePhase) private var scenePhase
 
     private let toolTabs = ["コンソール", "要素", "Network", "Cookie", "データ", "連打"]
@@ -61,6 +62,24 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, DBSpace.l)
                     .transition(.opacity)
+                }
+
+                if let message = model.bookmarkMessage {
+                    HStack(spacing: DBSpace.s) {
+                        Image(systemName: "bookmark.fill")
+                            .foregroundStyle(Color.dbAccent)
+                        Text(message)
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                    .padding(.horizontal, DBSpace.l)
+                    .padding(.vertical, DBSpace.s)
+                    .transition(.opacity)
+                    .task(id: message) {
+                        try? await Task.sleep(for: .seconds(2))
+                        model.bookmarkMessage = nil
+                    }
                 }
 
                 if model.isLoading {
@@ -144,6 +163,13 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 model.recoverAfterResume()
+            }
+        }
+        .sheet(isPresented: $showBookmarks) {
+            BookmarksView(tabs: tabs) { entry, newTab in
+                showBookmarks = false
+                if newTab { tabs.addTab() }
+                tabs.activeTab.loadURL(entry.urlString)
             }
         }
         .sheet(isPresented: $showHistory) {
@@ -576,6 +602,23 @@ struct ContentView: View {
                 }
                 Divider()
                 Button {
+                    showBookmarks = true
+                } label: {
+                    Label("ブックマーク", systemImage: "bookmark")
+                }
+                Button {
+                    if let url = model.webView.url, !model.showingStartPage {
+                        let added = tabs.addBookmark(urlString: url.absoluteString,
+                                                     title: model.pageTitle)
+                        model.bookmarkMessage = added
+                            ? "ブックマークに追加しました" : "既にブックマーク済みです"
+                    }
+                } label: {
+                    Label("このページをブックマーク", systemImage: "bookmark.fill")
+                }
+                .disabled(model.showingStartPage)
+                Divider()
+                Button {
                     model.fitPageWidth()
                 } label: {
                     Label("画面幅に合わせる", systemImage: "arrow.left.and.right")
@@ -799,6 +842,106 @@ struct HistoryView: View {
                     Button("閉じる") { dismiss() }
                         .frame(minHeight: 44)
                 }
+            }
+        }
+    }
+}
+
+
+// MARK: - ブックマーク
+
+struct BookmarksView: View {
+    @ObservedObject var tabs: TabsModel
+    var onOpen: (BookmarkEntry, Bool) -> Void
+    @State private var query = ""
+    @State private var renameTarget: BookmarkEntry?
+    @State private var renameText = ""
+    @Environment(\.dismiss) private var dismiss
+
+    private var visible: [BookmarkEntry] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return tabs.bookmarks }
+        return tabs.bookmarks.filter {
+            $0.title.lowercased().contains(q) || $0.urlString.lowercased().contains(q)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if tabs.bookmarks.isEmpty {
+                    DBEmptyState(icon: "bookmark",
+                                 message: "まだブックマークがありません。リンクを長押しするか、メニューの「このページをブックマーク」で追加できます。")
+                } else {
+                    List {
+                        ForEach(visible) { entry in
+                            Button {
+                                onOpen(entry, false)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.title)
+                                        .font(.subheadline)
+                                        .lineLimit(1)
+                                        .foregroundStyle(.primary)
+                                    Text(entry.urlString)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    tabs.removeBookmark(entry)
+                                } label: {
+                                    Label("削除", systemImage: "trash")
+                                }
+                            }
+                            .contextMenu {
+                                Button {
+                                    onOpen(entry, true)
+                                } label: {
+                                    Label("新しいタブで開く", systemImage: "plus.square.on.square")
+                                }
+                                Button {
+                                    renameText = entry.title
+                                    renameTarget = entry
+                                } label: {
+                                    Label("名前を変更", systemImage: "pencil")
+                                }
+                                Button {
+                                    UIPasteboard.general.string = entry.urlString
+                                } label: {
+                                    Label("URLをコピー", systemImage: "doc.on.doc")
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("ブックマーク")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "名前・URLで探す")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                        .frame(minHeight: 44)
+                }
+            }
+            .alert("名前を変更", isPresented: Binding(
+                get: { renameTarget != nil },
+                set: { if !$0 { renameTarget = nil } }
+            )) {
+                TextField("名前", text: $renameText)
+                Button("保存") {
+                    if let target = renameTarget {
+                        tabs.renameBookmark(target, title: renameText)
+                    }
+                    renameTarget = nil
+                }
+                Button("キャンセル", role: .cancel) { renameTarget = nil }
             }
         }
     }

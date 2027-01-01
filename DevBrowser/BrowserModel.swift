@@ -40,6 +40,14 @@ struct PersistedTabState: Codable {
     var isMuted: Bool? = nil
 }
 
+/// ブックマーク1件
+struct BookmarkEntry: Codable, Identifiable {
+    var id: UUID = UUID()
+    var urlString: String
+    var title: String
+    var addedAt: Date
+}
+
 /// 履歴1件
 struct HistoryEntry: Codable, Identifiable {
     var id: UUID = UUID()
@@ -105,6 +113,8 @@ final class TabsModel: ObservableObject {
     private static let stateKey = "devbrowser_windows_v1"
     private static let historyKey = "devbrowser_history_v1"
     @Published var history: [HistoryEntry] = []
+    private static let bookmarksKey = "devbrowser_bookmarks_v1"
+    @Published var bookmarks: [BookmarkEntry] = []
 
     init() {
         if let restored = Self.loadPersistedState(), !restored.windows.isEmpty {
@@ -130,6 +140,10 @@ final class TabsModel: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: Self.historyKey),
            let decoded = try? JSONDecoder().decode([HistoryEntry].self, from: data) {
             history = decoded
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.bookmarksKey),
+           let decoded = try? JSONDecoder().decode([BookmarkEntry].self, from: data) {
+            bookmarks = decoded
         }
         subscribeToActive()
         // 表示中ウィンドウの表示中タブだけ、復元URLを読み込む（他はタブを開いた時に読み込む）
@@ -294,6 +308,42 @@ final class TabsModel: ObservableObject {
         saveState()
     }
 
+    // MARK: - ブックマーク
+
+    func isBookmarked(_ urlString: String) -> Bool {
+        bookmarks.contains { $0.urlString == urlString }
+    }
+
+    /// 追加できたらtrue、既にあればfalse
+    @discardableResult
+    func addBookmark(urlString: String, title: String) -> Bool {
+        guard !isBookmarked(urlString) else { return false }
+        let fallback = URL(string: urlString)?.host ?? urlString
+        bookmarks.insert(BookmarkEntry(urlString: urlString,
+                                       title: title.isEmpty ? fallback : title,
+                                       addedAt: Date()), at: 0)
+        saveBookmarks()
+        return true
+    }
+
+    func removeBookmark(_ entry: BookmarkEntry) {
+        bookmarks.removeAll { $0.id == entry.id }
+        saveBookmarks()
+    }
+
+    func renameBookmark(_ entry: BookmarkEntry, title: String) {
+        guard let index = bookmarks.firstIndex(where: { $0.id == entry.id }),
+              !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        bookmarks[index].title = title
+        saveBookmarks()
+    }
+
+    private func saveBookmarks() {
+        if let data = try? JSONEncoder().encode(bookmarks) {
+            UserDefaults.standard.set(data, forKey: Self.bookmarksKey)
+        }
+    }
+
     // MARK: - 履歴
 
     func recordHistory(url: URL, title: String) {
@@ -378,6 +428,11 @@ final class TabsModel: ObservableObject {
         tab.onNavigate = { [weak self] url, title in
             self?.recordHistory(url: url, title: title)
         }
+        tab.onBookmarkLink = { [weak self, weak tab] url in
+            guard let self, let tab else { return }
+            let added = self.addBookmark(urlString: url.absoluteString, title: "")
+            tab.bookmarkMessage = added ? "ブックマークに追加しました" : "既にブックマーク済みです"
+        }
         return tab
     }
 
@@ -440,6 +495,10 @@ final class BrowserModel: ObservableObject, Identifiable {
     var onStateChange: (() -> Void)?
     /// ページ読み込み完了時に呼ばれる（履歴記録用）
     var onNavigate: ((URL, String) -> Void)?
+    /// リンク長押しでブックマーク追加が選ばれたときに呼ばれる
+    var onBookmarkLink: ((URL) -> Void)?
+    /// ブックマーク追加の結果を画面に出すための通知文
+    @Published var bookmarkMessage: String?
     /// 復元待ちのURL（タブを開いたときに読み込む）
     private var pendingRestoreURL: URL?
     /// 最後に読み込みを指示した／確定したURL（永続化用）

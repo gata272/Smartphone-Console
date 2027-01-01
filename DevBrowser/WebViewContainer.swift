@@ -47,6 +47,32 @@ final class WebViewCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WK
         }
     }
 
+    // MARK: - リンク長押しメニュー
+
+    func webView(_ webView: WKWebView,
+                 contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+                 completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
+        guard let linkURL = elementInfo.linkURL else {
+            completionHandler(nil)
+            return
+        }
+        let configuration = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            let bookmark = UIAction(title: "ブックマークに追加",
+                                    image: UIImage(systemName: "bookmark")) { _ in
+                guard let model = self?.model else { return }
+                Task { @MainActor in
+                    model.onBookmarkLink?(linkURL)
+                }
+            }
+            let copy = UIAction(title: "リンクをコピー",
+                                image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = linkURL.absoluteString
+            }
+            return UIMenu(title: linkURL.absoluteString, children: [bookmark, copy])
+        }
+        completionHandler(configuration)
+    }
+
     // MARK: - ナビゲーション
 
     /// Webコンテンツプロセスが終了したら（メモリ不足等）自動で再読み込みする
