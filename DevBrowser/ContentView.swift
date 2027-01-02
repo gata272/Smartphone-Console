@@ -161,7 +161,9 @@ struct ContentView: View {
             DBHaptics.selection()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
+            if phase == .background {
+                model.backgroundedAt = Date()
+            } else if phase == .active {
                 model.recoverAfterResume()
             }
         }

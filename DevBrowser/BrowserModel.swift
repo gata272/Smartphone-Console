@@ -428,6 +428,11 @@ final class TabsModel: ObservableObject {
         tab.onNavigate = { [weak self] url, title in
             self?.recordHistory(url: url, title: title)
         }
+        tab.onOpenLinkInNewTab = { [weak self] url in
+            guard let self else { return }
+            self.addTab()
+            self.activeTab.loadURL(url.absoluteString)
+        }
         tab.onBookmarkLink = { [weak self, weak tab] url in
             guard let self, let tab else { return }
             let added = self.addBookmark(urlString: url.absoluteString, title: "")
@@ -497,6 +502,8 @@ final class BrowserModel: ObservableObject, Identifiable {
     var onNavigate: ((URL, String) -> Void)?
     /// リンク長押しでブックマーク追加が選ばれたときに呼ばれる
     var onBookmarkLink: ((URL) -> Void)?
+    /// リンク長押しで「新しいタブで開く」が選ばれたときに呼ばれる
+    var onOpenLinkInNewTab: ((URL) -> Void)?
     /// ブックマーク追加の結果を画面に出すための通知文
     @Published var bookmarkMessage: String?
     /// 復元待ちのURL（タブを開いたときに読み込む）
@@ -1276,26 +1283,82 @@ final class BrowserModel: ObservableObject, Identifiable {
         }
     }
 
-    /// 別アプリから戻ったときの白画面対策。
-    /// Webコンテンツプロセスが死んでいたら再読み込みし、生きていれば再描画を促す。
+    /// バックグラウンドに入った時刻（短い切替では回復処理をしないため）
+    var backgroundedAt: Date?
+
+    /// 別アプリから戻ったときの単色画面対策。
+    /// 前回版はJS応答があればスクロール微調整だけだったが、
+    /// プロセスが生きていても描画（コンポジタ）だけ死んでいる場合があり直らなかった。
+    /// 今回は「JS応答なし（1.2秒）」と「スナップショットが単色」のどちらかで再読み込みする。
     func recoverAfterResume() {
         guard !showingStartPage, webView.url != nil else { return }
+        if let backgroundedAt, Date().timeIntervalSince(backgroundedAt) < 2 { return }
+        backgroundedAt = nil
+        var settled = false
+        // プロセスが死んでいるとevaluateJavaScriptのコールバック自体が返らないことがある
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            guard let self, !settled else { return }
+            settled = true
+            self.webView.reload()
+        }
         webView.evaluateJavaScript("document.readyState") { [weak self] result, error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !settled else { return }
                 if error != nil || result == nil {
+                    settled = true
                     self.webView.reload()
-                } else {
-                    // 描画だけ止まっている場合は、わずかなスクロールで再描画させる
-                    let offset = self.webView.scrollView.contentOffset
-                    self.webView.scrollView.setContentOffset(
-                        CGPoint(x: offset.x, y: offset.y + 1), animated: false)
-                    self.webView.scrollView.setContentOffset(offset, animated: false)
-                    self.webView.setNeedsLayout()
-                    self.webView.layoutIfNeeded()
+                    return
+                }
+                // 描画だけ止まっている場合の再描画
+                self.webView.isHidden = true
+                self.webView.isHidden = false
+                let offset = self.webView.scrollView.contentOffset
+                self.webView.scrollView.setContentOffset(
+                    CGPoint(x: offset.x, y: offset.y + 1), animated: false)
+                self.webView.scrollView.setContentOffset(offset, animated: false)
+                self.webView.setNeedsLayout()
+                self.webView.layoutIfNeeded()
+                // それでも単色なら再読み込み（読み込み中ページは対象外）
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self, !settled, !self.isLoading else { return }
+                    self.webView.takeSnapshot(with: nil) { image, _ in
+                        Task { @MainActor in
+                            guard !settled, let image else { return }
+                            if Self.isUniformColor(image) {
+                                settled = true
+                                self.webView.reload()
+                            } else {
+                                settled = true
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /// 画像がほぼ単色かどうか（16x16に縮小して色のばらつきを見る）
+    private static func isUniformColor(_ image: UIImage) -> Bool {
+        let size = CGSize(width: 16, height: 16)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let small = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let cgImage = small.cgImage,
+              let data = cgImage.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(data) else { return false }
+        let bytesPerPixel = cgImage.bitsPerPixel / 8
+        guard bytesPerPixel >= 3 else { return false }
+        let total = cgImage.width * cgImage.height
+        var minSum = Int.max
+        var maxSum = Int.min
+        for i in 0..<total {
+            let offset = i * bytesPerPixel
+            let sum = Int(bytes[offset]) + Int(bytes[offset + 1]) + Int(bytes[offset + 2])
+            minSum = min(minSum, sum)
+            maxSum = max(maxSum, sum)
+        }
+        return maxSum - minSum < 24
     }
 
     // MARK: - ミュートと履歴
